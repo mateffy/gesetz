@@ -288,11 +288,9 @@ export async function startDaemonServer<TEnvelope>(
       closing ??= (async (): Promise<void> => {
         closed = true;
         await new Promise<void>((resolve) => nodeServer.close(() => resolve()));
-        try {
-          nodeFs.unlinkSync(options.socketPath);
-        } catch {
-          // Already gone. Shutting down must not fail because cleanup had nothing to do.
-        }
+        // `force`: already gone is fine. Shutting down must not fail because cleanup
+        // had nothing to do.
+        nodeFs.rmSync(options.socketPath, { force: true });
         markClosed();
       })();
       return closing;
