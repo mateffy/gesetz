@@ -278,12 +278,6 @@ export function formatViolations(byRule: RuleResult[]): string {
   return lines.join('\n') + '\n';
 }
 
-// ─── JSON envelope (agents / machines) ──────────────────────────────────────
-
-// The envelope lives in ./envelope.ts to keep this module under the file-size
-// limit. Re-exported here so existing imports keep working.
-export { MAX_VIOLATIONS, buildEnvelope, formatEnvelope } from './envelope';
-
 // ─── CI annotations (GitHub Actions) ─────────────────────────────────────────
 
 /**

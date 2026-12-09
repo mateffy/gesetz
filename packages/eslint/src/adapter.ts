@@ -149,6 +149,7 @@ export function eslint(opts: EslintOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'eslint',
     category: opts.category,
     project: {
       // The engine matches these against file paths, so a directory has to become a

@@ -116,6 +116,7 @@ export function phpunit(opts: PhpunitOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'phpunit',
     category: opts.category,
     project: {
       // Test outcomes depend on any source change — conservative.

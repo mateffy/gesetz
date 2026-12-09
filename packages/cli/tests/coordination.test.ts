@@ -19,6 +19,17 @@ interface CliRun {
  * Runs the real CLI. `spawn` rather than `spawnSync`, because these two runs must
  * be alive at the same time — that is the whole point of the test.
  */
+/** The coordination mode a check reported on stderr (`coord: ran`, `coord: reused …`). */
+const coordModeOf = (stderr: string): string | undefined => {
+  const line = stderr.split(String.fromCharCode(10)).find((text) => text.startsWith('coord: '));
+  if (line === undefined) return undefined;
+  if (line.startsWith('coord: standalone')) return 'standalone';
+  if (line.startsWith('coord: reused')) return 'reused';
+  if (line.startsWith('coord: waited')) return 'ran-after-wait';
+  if (line.startsWith('coord: ran')) return 'ran';
+  return undefined;
+};
+
 const runCli = (cwd: string, extraArgs: readonly string[] = []): Promise<CliRun> =>
   new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [DIST_MAIN, 'check', '--format=json', ...extraArgs], {
@@ -31,13 +42,10 @@ const runCli = (cwd: string, extraArgs: readonly string[] = []): Promise<CliRun>
     child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
     child.on('error', reject);
     child.on('close', () => {
-      const line = stdout.trim().split(String.fromCharCode(10)).at(-1) ?? '{}';
-      let coordination: CliRun['coordination'];
-      try {
-        coordination = (JSON.parse(line) as { coordination?: CliRun['coordination'] }).coordination;
-      } catch {
-        coordination = undefined;
-      }
+      // The `coord:` line on stderr says how the result was obtained.
+      const mode = coordModeOf(stderr);
+      const coordination: CliRun['coordination'] =
+        mode === undefined ? undefined : { mode, waitedMs: 0, recheckedFiles: 0 };
       resolve({ stdout, stderr, ...(coordination === undefined ? {} : { coordination }) });
     });
   });
@@ -89,7 +97,7 @@ describe('two concurrent checks in one worktree', () => {
       const outcomes = await Promise.all([first, second]);
 
       const modes = outcomes.map((outcome) => outcome.coordination?.mode);
-      // A missing mode means the envelope was not on stdout at all, so the failure
+      // A missing mode means the `coord:` line was not on stderr at all, so the failure
       // should say what was there: these two processes run under load, where a
       // bare `undefined` tells you nothing.
       const transcript = outcomes.map((outcome) => `[${outcome.stdout.slice(0, 400)}]`).join(' | ');
@@ -105,11 +113,11 @@ describe('two concurrent checks in one worktree', () => {
 
       // Both callers get the same answer, whatever else the coordination block
       // says about how each of them obtained it.
-      const report = (run: CliRun): { total: number; violations: unknown } => {
+      const report = (run: CliRun): { totals: unknown; findings: unknown } => {
         const parsed = JSON.parse(
           run.stdout.trim().split(String.fromCharCode(10)).at(-1) ?? '{}',
-        ) as { total: number; violations: unknown };
-        return { total: parsed.total, violations: parsed.violations };
+        ) as { totals: unknown; findings: unknown };
+        return { totals: parsed.totals, findings: parsed.findings };
       };
       expect(report(outcomes[1]!)).toEqual(report(outcomes[0]!));
     } finally {

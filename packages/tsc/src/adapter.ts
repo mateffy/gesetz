@@ -83,6 +83,7 @@ export function parseTscOutput(
       message: `${code}: ${message}`,
       path: toProjectPath(file, context.cwd, context.projectRoot),
       line: Number(line),
+      code,
       severity: 'error',
       source: 'tsc',
     });
@@ -209,6 +210,7 @@ export function tsc(opts: TscOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'tsc',
     category: opts.category,
     project: {
       // Watching the compiler's config matters as much as watching sources: editing

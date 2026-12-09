@@ -351,3 +351,15 @@ describe('replaces', () => {
     expect(entries.every((entry) => entry.instead.length > 0)).toBe(true);
   });
 });
+
+describe('following vitest as it runs', () => {
+  it('names each test file once as the default reporter finishes it, across chunks', async () => {
+    const { followTestFiles } = await import('../src/adapter');
+    const files: string[] = [];
+    const follow = followTestFiles((file) => files.push(file));
+    follow(' ✓ src/a.test.ts (3 tests) 12ms\n ❯ src/b.spe');
+    follow('c.tsx (2 tests | 1 failed) 4ms\n × src/b.spec.tsx > fails\n ✓ src/a.test.ts (3 tests)\n');
+    follow('   Test Files  2 passed\n');
+    expect(files).toEqual(['src/a.test.ts', 'src/b.spec.tsx']);
+  });
+});

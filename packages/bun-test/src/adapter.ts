@@ -124,6 +124,7 @@ export function bunTest(opts: BunTestOptions = {}): Rule {
     id,
     description,
     run,
+    tool: 'bun',
     category: opts.category,
     project: {
       // Test outcomes depend on any source change — conservative.

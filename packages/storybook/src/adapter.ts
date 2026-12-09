@@ -161,6 +161,7 @@ export function storybook(opts: StorybookOptions = {}): Rule {
     id,
     description,
     run,
+    tool: 'storybook',
     category: opts.category,
     project: {
       // Story outcomes depend on any source change — conservative.

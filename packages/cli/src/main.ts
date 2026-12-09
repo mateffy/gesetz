@@ -19,7 +19,9 @@ import {
   defaultCachePath,
   getCacheDriver,
   isNodeSqliteAvailable,
+  isValidRunId,
   narrowRunResult,
+  newRunId,
   resolveChangedFiles,
   runAll,
   socketPathFor,
@@ -43,9 +45,17 @@ import { skillCommand } from './skill-command';
 const DAEMON_WAIT_MS = 120_000;
 import { watchForChanges } from './watch';
 import { detectFormat, formatCategoryTable, formatCi, formatExemptionNotices, formatList, formatStatusBanner, formatViolations, type OutputFormat } from './format';
-import { formatEnvelope } from './envelope';
+import { formatResult } from './result-format';
+import { startRecording } from './run-record';
+import { runsCommand } from './runs';
 import { filePoolFactory, resolveWorkerCount } from './file-pool';
 import { initCommand } from './init';
+
+/**
+ * Findings `--format=json` prints unless told otherwise: an agent reading the
+ * output gets a preview, and the totals say how many there are.
+ */
+const DEFAULT_PRINTED_FINDINGS = 50;
 
 /** Debounce for watch-mode re-runs, in milliseconds. */
 const WATCH_DEBOUNCE_MS = 150;
@@ -74,8 +84,28 @@ const checkCommand = Command.make(
       Options.optional,
     ),
     all: Options.boolean('all').pipe(
-      Options.withDescription('Disable the 50-violation cap in JSON output'),
+      Options.withDescription('Print every finding with --format=json (default: the first 50)'),
       Options.withDefault(false),
+    ),
+    max: Options.integer('max').pipe(
+      Options.withDescription(
+        'Print at most this many findings with --format=json (default 50; the totals and the stored run keep all of them)',
+      ),
+      Options.optional,
+    ),
+    events: Options.text('events').pipe(
+      Options.withDescription(
+        'Write gesetz.event/1 lines as the run goes: a file path, or - for stdout',
+      ),
+      Options.optional,
+    ),
+    runId: Options.text('run-id').pipe(
+      Options.withDescription('Name the run this check records (letters, digits, - and _)'),
+      Options.optional,
+    ),
+    startedBy: Options.text('started-by').pipe(
+      Options.withDescription('Who started this run, for the run store (default: direct)'),
+      Options.optional,
     ),
     threshold: Options.integer('threshold').pipe(
       Options.withDescription('Minimum passing score per category (0-10). Default: 7'),
@@ -330,7 +360,34 @@ const checkCommand = Command.make(
         events: [],
       });
 
+      const requestedRunId = Option.getOrUndefined(opts.runId);
+      if (requestedRunId !== undefined && !isValidRunId(requestedRunId)) {
+        yield* Console.error(`--run-id must be letters, digits, - and _ (got '${requestedRunId}').`);
+        yield* Effect.sync(() => {
+          process.exitCode = 1;
+        });
+        return;
+      }
+      let runsStarted = 0;
+
       const runAndRender: Effect.Effect<CoordinationOutcome<RunResult>> = Effect.gen(function* () {
+        // Every run is recorded: its events as it goes, its result when it ends. A
+        // `--watch` re-run is a run of its own.
+        const recorder = startRecording({
+          root,
+          runId: runsStarted === 0 && requestedRunId !== undefined ? requestedRunId : newRunId(),
+          startedBy: Option.getOrElse(opts.startedBy, () => 'direct'),
+          request: {
+            files: fileRequest,
+            rules: ruleFilter,
+            since: changedSince ?? null,
+            shard: null,
+          },
+          codeFingerprint: config.codeFingerprint ?? '',
+          rules: filteredConfig.rules,
+          events: Option.getOrUndefined(opts.events),
+        });
+        runsStarted += 1;
         // A daemon answer replaces the *work*, not the reporting. Both paths end in
         // the same `outcome`, which is why the rendering below is written once — and
         // why this is a substitution rather than an early return, which would have
@@ -357,6 +414,7 @@ const checkCommand = Command.make(
                     fileFilter: fileRequest,
                     throwOnRuleError: opts.throwOnError,
                     filePool,
+                    onEvent: recorder.emit,
                     onScan: (scan) => {
                       lastScan = scan;
                       process.stderr.write(
@@ -403,24 +461,13 @@ const checkCommand = Command.make(
         }
         yield* Console.error(formatStatusBanner(result).trimEnd());
 
+        const report = recorder.finish(result, thresholdMap);
         if (format === 'json') {
           yield* Console.log(
-            formatEnvelope(result, {
-              all: opts.all,
-              thresholds: thresholdMap,
-              coordination: {
-                mode: outcome.mode,
-                waitedMs: outcome.waitedMs,
-                runMs: outcome.runMs,
-                runAgeMs: outcome.runAgeMs,
-                listeners: outcome.listeners,
-                recheckedFiles: outcome.recheckedFiles,
-                pid: process.pid,
-                ...(outcome.reusedScope === undefined
-                  ? {}
-                  : { reusedScope: outcome.reusedScope }),
-              },
-            }).trimEnd(),
+            formatResult(
+              report,
+              opts.all ? undefined : Option.getOrElse(opts.max, () => DEFAULT_PRINTED_FINDINGS),
+            ),
           );
         } else if (format === 'ci') {
           yield* Console.log(formatCi(result).trimEnd());
@@ -541,6 +588,7 @@ const gesetzCommand = Command.make('gesetz', {}, () =>
     skillCommand,
     initCommand,
     daemonCommand,
+    runsCommand,
   ]),
 );
 

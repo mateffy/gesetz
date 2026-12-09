@@ -91,7 +91,13 @@ export type {
   ProjectRuleContext,
   ProjectRuleOutcome,
   ProjectRuleResult,
+  StepProgress,
 } from './engine/rule';
+export type { StepRecord } from './engine/result';
+
+// ─── Run reports, events and the run store ────────────────────────────────────
+export * from './runs';
+export { stepKindOf } from './engine/run-steps';
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
 export { fakeExecFile, makeFile, makeCheckServices, runCheck } from './test-helpers';

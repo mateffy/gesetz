@@ -21,6 +21,8 @@ import {
 } from './rule-execution';
 import { attachLineTexts, type BaselineFile } from './baseline';
 import type { RunResult } from './result';
+import type { EngineEvent } from '../runs/format';
+import { createStepTracker } from './run-steps';
 
 // Re-exported so the public entry point keeps a single source of truth.
 export { applyExemptions, applyExemptionsWithCounts } from './result';
@@ -54,6 +56,12 @@ export interface RunAllOptions {
    * compute (see `FileRulePoolFactory`). Absent: everything runs in this process.
    */
   readonly filePool?: FileRulePoolFactory | undefined;
+  /**
+   * Called as the run goes: each step's start, progress, findings and end, and
+   * the scan's progress (`gesetz.event/1`, without the run's own start and end,
+   * which the caller knows). A listener that throws is ignored.
+   */
+  readonly onEvent?: ((event: EngineEvent) => void) | undefined;
 }
 
 /** Scan statistics for one run. */
@@ -141,6 +149,9 @@ export const runAll = (
       const warnedUncacheable = new Set<string>();
       const requestedSet = requestedPaths === null ? null : new Set(requestedPaths);
       let scanStats: SyncResult<FileRuleResults> | null = null;
+      const tracker = createStepTracker(config.rules, options.onEvent);
+      /** Per-file rules that computed at least one file this run (the others were all cached). */
+      const computedRules = new Set<string>();
 
       // ── Per-file rules ───────────────────────────────────────────────────
       // One cache scope, one entry per file, holding each rule's result beside the
@@ -178,6 +189,7 @@ export const runAll = (
       let pool: FileRulePool | null = null;
       let projectPass: Promise<void> = Promise.resolve();
 
+      for (const rule of contentRules) tracker.started(rule);
       try {
         const synced = await sync<FileRuleResults>({
           scope: RULES_SCOPE,
@@ -197,13 +209,16 @@ export const runAll = (
             // the files are being read, not after.
             projectPass = runProjectPass(state.hashes, [...state.added, ...state.changed]);
             pool = state.pending > 0 ? (options.filePool?.({ pending: state.pending, allPaths }) ?? null) : null;
+            tracker.scan(0, state.pending);
           },
+          onProgress: (progress) => tracker.scan(progress.done, progress.total),
           concurrency: () => (pool === null ? 1 : pool.size * 2),
           compute: async (reference, source, previous) => {
             const wanted = missingRules(reference.path, previous);
             const results: Record<string, RuleEntry> = { ...previous };
             if (wanted.length === 0) return results;
             const ids = wanted.map((rule) => rule.id);
+            for (const id of ids) computedRules.add(id);
             const active: FileRuleRunner = pool === null ? inProcess : pool.compute;
             const computed = await active(reference, source.content, ids);
             for (const id of ids) {
@@ -225,6 +240,19 @@ export const runAll = (
           }
         }
         scanStats = synced;
+        const filesOf = new Map<string, number>();
+        for (const path of synced.values.keys()) {
+          for (const rule of rulesFor(path)) filesOf.set(rule.id, (filesOf.get(rule.id) ?? 0) + 1);
+        }
+        for (const rule of contentRules) {
+          tracker.ended(rule, {
+            outcome: computedRules.has(rule.id) ? 'ran' : 'cached',
+            violations: violationsByRule.get(rule.id) ?? [],
+            files: filesOf.get(rule.id) ?? 0,
+            error: null,
+            timed: false,
+          });
+        }
       } finally {
         // `pool` is assigned inside a callback, which flow analysis cannot see.
         const opened = pool as FileRulePool | null;
@@ -310,6 +338,7 @@ export const runAll = (
           ['request', requestedPaths === null ? null : [...requestedPaths].sort()],
         ]);
 
+        tracker.started(rule);
         if (
           !uncacheable &&
           cached !== undefined &&
@@ -317,6 +346,13 @@ export const runAll = (
           cached.meta?.['fingerprint'] === fingerprint
         ) {
           violationsByRule.set(rule.id, cached.value);
+          tracker.ended(rule, {
+            outcome: 'cached',
+            violations: cached.value,
+            files: relevant.length,
+            error: null,
+            timed: true,
+          });
           return;
         }
 
@@ -329,6 +365,8 @@ export const runAll = (
                   rootDir: config.projectRoot,
                   changedFiles: changedPaths,
                   requestedPaths,
+                  progress: (progress) => tracker.progress(rule, progress),
+                  findings: (found) => tracker.findings(rule, found),
                 },
                 services,
                 fileFilter,
@@ -348,6 +386,13 @@ export const runAll = (
           });
         }
         violationsByRule.set(rule.id, execution.violations);
+        tracker.ended(rule, {
+          outcome: execution.failed ? 'error' : 'ran',
+          violations: execution.violations,
+          files: relevant.length,
+          error: execution.failed ? (execution.violations[0]?.message ?? 'the rule could not run') : null,
+          timed: true,
+        });
       }
 
       // ── Aggregation ──────────────────────────────────────────────────────
@@ -416,6 +461,11 @@ export const runAll = (
         ...(aggregate.exemptionSuppressions.length === 0
           ? {}
           : { exemptionSuppressions: aggregate.exemptionSuppressions }),
+        steps: tracker.records(),
+        filesChecked:
+          requestedSet === null
+            ? candidates.length
+            : candidates.filter((file) => requestedSet.has(file.path)).length,
       };
     } finally {
       await store.close();

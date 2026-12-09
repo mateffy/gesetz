@@ -21,6 +21,11 @@ export interface Violation {
    */
   readonly lineText?: string | undefined;
   readonly column?: number | undefined;
+  /** Where the offending range ends, when the tool says. */
+  readonly endLine?: number | undefined;
+  readonly endColumn?: number | undefined;
+  /** The tool's own rule code (`typescript(no-floating-promises)`, `TS2345`), when it has one. */
+  readonly code?: string | undefined;
   readonly severity: Severity;
   readonly context?: string | undefined;
   readonly fix?: string | undefined;
@@ -159,6 +164,11 @@ export interface Rule {
    */
   readonly replaces?: readonly ToolReplacement[] | undefined;
   /**
+   * The external tool this rule runs (`oxlint`, `vitest`), for the run's report:
+   * a project rule with a tool is a `tool` step. Tool adapters set it.
+   */
+  readonly tool?: string | undefined;
+  /**
    * Agent-facing guidance for fixing violations.
    * Used by `gesetz list` and the `gesetz skill` command.
    */
@@ -232,6 +242,26 @@ export interface ProjectRuleContext {
    * was not scoped.
    */
   readonly requestedPaths?: readonly string[] | null | undefined;
+  /**
+   * Reports progress while the rule runs, in its own unit (`tests`, `files`):
+   * a test runner calls it per test file. Optional to call; absent outside a run
+   * that listens.
+   */
+  readonly progress?: ((progress: StepProgress) => void) | undefined;
+  /**
+   * Reports findings as soon as they are known, before the rule returns. The
+   * returned violations stay the answer; these are for a live view only.
+   */
+  readonly findings?: ((violations: readonly Violation[]) => void) | undefined;
+}
+
+/** Progress of one step, in the step's own unit. */
+export interface StepProgress {
+  readonly done: number;
+  /** Null when the tool cannot say how many there are. */
+  readonly total: number | null;
+  readonly unit: string;
+  readonly current?: string | undefined;
 }
 
 export interface Exemption {

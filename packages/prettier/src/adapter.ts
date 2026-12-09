@@ -109,6 +109,7 @@ export function prettier(opts: PrettierOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'prettier',
     category: opts.category,
     project: {
       // The engine matches these against file paths, so a directory has to become a

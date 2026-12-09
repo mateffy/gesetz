@@ -5,6 +5,32 @@ All notable changes to **Gesetz** and the `@gesetz/*` packages are documented he
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`gesetz.result/2`**: `--format=json` prints the run as one document: the run (id, root,
+  times, git head and dirty, request, gesetz version, `codeFingerprint`, `startedBy`), a status,
+  one step per rule (kind, tool, status, duration, files, counts, error), categories, findings
+  (each with a stable `id`, its position, `code` and `fix`) and totals.
+- **`gesetz.event/1`** progress events: `--events <path|->` writes `run.started`,
+  `scan.progress`, `step.started`, `step.progress`, `step.findings`, `step.ended` and
+  `run.ended` as the run goes. A project rule reports through `ctx.progress` and `ctx.findings`;
+  the vitest adapter reports each test file as it finishes. `runAll`'s `onEvent` option.
+- **The run store**: every run is recorded and kept, by default
+  (`${XDG_CACHE_HOME:-~/.cache}/gesetz/runs/<root hash>/`). A finding's body is written once;
+  a run keeps references and positions, or `sameAs` the run with the same findings. Older months
+  are gzipped once a day; nothing is dropped. A run whose process died is marked `abandoned`.
+  `GESETZ_RUNS=<dir>|off`, `--run-id`, `--started-by`, `gesetz runs [--since] [--json]`,
+  `gesetz runs show [--json] <id>`, `gesetz runs compact`.
+- `Rule.tool` (the adapters set it), `Violation.code` / `endLine` / `endColumn` (oxlint and tsc
+  set `code`), `RunResult.steps` / `filesChecked`; `execTool` can follow a tool's stdout.
+
+### Removed
+
+- The v1 JSON envelope and `buildEnvelope` / `formatEnvelope` / `MAX_VIOLATIONS` (see
+  UPGRADE.md).
+
 ## [3.0.0-rc.9] — 2026-12-09
 
 > A check that is asked about three files now checks three files — the tools

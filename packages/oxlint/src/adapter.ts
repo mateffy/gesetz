@@ -95,6 +95,7 @@ async function executeOxlint(
       path: nodePath.relative(cwd, absFilename),
       line: span?.line,
       column: span?.column,
+      ...(diag.code === undefined ? {} : { code: diag.code }),
       severity,
       source: 'oxlint',
     };
@@ -155,6 +156,7 @@ export function oxlint(opts: OxlintOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'oxlint',
     category: opts.category,
     project: {
       // The engine matches these against file paths, so a directory has to become a

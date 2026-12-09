@@ -176,12 +176,36 @@ function usablePatterns(
   return kept.length > 0 ? kept : 'skip';
 }
 
+/**
+ * A test file vitest finished, from a line of its default reporter
+ * (` ✓ src/a.test.ts (3 tests) 12ms`, ` ❯ src/b.test.ts (2 tests | 1 failed)`).
+ */
+const FILE_DONE = /^\s*[✓×❯↓]\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?)\b/;
+
+/** Calls `onFile` with each test file vitest reports done, from its stdout as it comes. */
+export function followTestFiles(onFile: (file: string) => void): (chunk: string) => void {
+  let pending = '';
+  const seen = new Set<string>();
+  return (chunk) => {
+    pending += chunk;
+    const lines = pending.split('\n');
+    pending = lines.pop() ?? '';
+    for (const line of lines) {
+      const file = FILE_DONE.exec(line)?.[1];
+      if (file === undefined || seen.has(file)) continue;
+      seen.add(file);
+      onFile(file);
+    }
+  };
+}
+
 async function executeVitest(
   opts: VitestOptions,
   id: string,
   bin: string,
   cwd: string,
   patterns: readonly string[] | null,
+  progress?: ProjectRuleContext['progress'],
 ): Promise<Violation[]> {
   const usable = usablePatterns(patterns, cwd);
   if (usable === 'skip') return [];
@@ -189,7 +213,14 @@ async function executeVitest(
   return Effect.runPromise(
     runWithTempFile('gesetz-vitest-', 'report.json', (tmpFile) =>
       Effect.gen(function* () {
-        const args: string[] = ['run', '--reporter=json', `--outputFile=${tmpFile}`];
+        // The JSON report goes to a file (the result); the default reporter's lines on
+        // stdout say which test file finished, which is the step's progress.
+        const args: string[] = [
+          'run',
+          '--reporter=json',
+          `--outputFile=${tmpFile}`,
+          ...(progress === undefined ? [] : ['--reporter=default']),
+        ];
 
         if (opts.configFile) args.push('--config', opts.configFile);
         if (opts.project) {
@@ -201,7 +232,16 @@ async function executeVitest(
         // A failing test run exits non-zero, which is the expected case here: the
         // report file is the result, not the exit code. So the exit is ignored and
         // the file is read instead.
-        yield* execTool(bin, args, cwd, 'vitest').pipe(Effect.ignore);
+        let done = 0;
+        const total = patterns === null ? null : patterns.length;
+        const onOutput =
+          progress === undefined
+            ? undefined
+            : followTestFiles((file) => {
+                done += 1;
+                progress({ done, total, unit: 'test files', current: file });
+              });
+        yield* execTool(bin, args, cwd, 'vitest', onOutput).pipe(Effect.ignore);
 
         let json = '';
         try {
@@ -267,6 +307,7 @@ export function vitest(opts: VitestOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'vitest',
     category: opts.category,
     project: {
       // Test outcomes depend on any source change — conservative: re-run
@@ -279,7 +320,7 @@ export function vitest(opts: VitestOptions = {}): Rule {
         // file cost what that file costs.
         const scope = await testsToRun(ctx, opts, cwd);
         if (scope === null) return { violations: [], examinedPaths: [] };
-        const violations = await executeVitest(opts, id, bin, cwd, scope);
+        const violations = await executeVitest(opts, id, bin, cwd, scope, ctx.progress);
         // Reporting which files were examined is what keeps the marks for the
         // tests that did *not* run: skipping a test must not look like passing it.
         return { violations, examinedPaths: scope };

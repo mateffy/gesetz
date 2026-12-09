@@ -6,6 +6,26 @@ If you are a coding agent tasked with upgrading a codebase, read the section for
 
 ---
 
+## Unreleased: `gesetz.result/2` replaces the JSON envelope; every run is recorded
+
+### What changed for consumers
+
+- **`--format=json` prints `gesetz.result/2`** (see README, "Run results"). The v1 envelope
+  (`v`, `total`, `summary`, `violations[]` with `sev`/`rule`/`msg`, `truncated`, `hint`,
+  `coordination`, `baseline`) is gone. Read instead: `status` (`passed`/`failed`/`error`),
+  `steps[]`, `categories[]`, `findings[]` (`step`, `severity`, `path`, `line`, `message`) and
+  `totals`. Findings are capped at 50 as before (`--all` or `--max <n>`); the printed list is
+  shorter than `totals.errors + totals.warnings + totals.infos` when it is capped. How a result was
+  obtained (`coordination`) is on stderr's `coord:` line. `buildEnvelope`, `formatEnvelope`,
+  `MAX_VIOLATIONS` and `EnvelopeCoordination` are removed from `@gesetz/cli`; use
+  `buildRunResultV2` (`@gesetz/core`) and `formatResult` (`@gesetz/cli`).
+- **Every `gesetz check` is recorded** in the run store, by default. Set `GESETZ_RUNS=off` where
+  that is unwanted (a test suite that spawns gesetz), or `GESETZ_RUNS=<dir>` to move it.
+- `RunResult` gains `steps` and `filesChecked`; `Violation` gains `code`, `endLine`, `endColumn`;
+  `Rule` gains `tool`; a project rule's context gains `progress` and `findings`.
+
+---
+
 ## v3.0.0-rc.9 — Worker threads, a shared cache for scoped runs, tools that see only the requested files
 
 ### One-line summary

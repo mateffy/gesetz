@@ -62,6 +62,25 @@ export interface RunResult {
    * path-only one silently covers everything, so it is reported instead.
    */
   readonly exemptionSuppressions?: readonly ExemptionSuppression[] | undefined;
+  /** How each rule ran, in config order (the rules a scope left out are `skipped`). */
+  readonly steps?: readonly StepRecord[] | undefined;
+  /** How many files the rules looked at: the candidates in scope. */
+  readonly filesChecked?: number | undefined;
+}
+
+/** How one rule ran. Its findings and counts are in `byRule`. */
+export interface StepRecord {
+  readonly id: string;
+  readonly label: string;
+  readonly category: string | null;
+  readonly kind: 'per-file' | 'project' | 'tool';
+  readonly tool: string | null;
+  /** `cached`: every answer came from the cache; `skipped`: nothing in scope to look at. */
+  readonly outcome: 'ran' | 'cached' | 'skipped' | 'error';
+  /** Null for per-file rules: their time is spread over the scan. */
+  readonly durationMs: number | null;
+  readonly files: number;
+  readonly error: string | null;
 }
 
 /** Weight applied to each severity when scoring a category. */

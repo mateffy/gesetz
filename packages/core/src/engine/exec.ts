@@ -147,6 +147,7 @@ export function execToolResult(
   args: string[],
   cwd: string,
   toolName: string,
+  onOutput?: ((chunk: string) => void) | undefined,
 ): Effect.Effect<ToolRun, never> {
   return Effect.promise(
     () =>
@@ -155,7 +156,7 @@ export function execToolResult(
         // stopping it: a linter's minute is spent while gesetz reads the files.
         // No output cap: a linter's JSON report over a large project is many
         // megabytes, and a cap kills the tool and reads as a failure.
-        childProcess.execFile(
+        const child = childProcess.execFile(
           bin,
           args,
           { cwd, encoding: 'utf-8', maxBuffer: Number.POSITIVE_INFINITY },
@@ -176,9 +177,21 @@ export function execToolResult(
               );
               return;
             }
-            resolve({ stdout: out, stderr: err, status: typeof failure.status === "number" ? failure.status : null });
+            resolve({ stdout: out, stderr: err, status: typeof failure.status === 'number' ? failure.status : null });
           },
         );
+        // A tool that says what it is doing as it goes (a test runner, file by file)
+        // can be followed: the caller reads its stdout while it runs.
+        if (onOutput !== undefined) {
+          child?.stdout?.on('data', (chunk: Buffer | string) => {
+            try {
+              onOutput(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+            } catch {
+              // A listener's failure is not the tool's.
+              return;
+            }
+          });
+        }
       }),
   );
 }
@@ -192,8 +205,11 @@ export function execTool(
   args: string[],
   cwd: string,
   toolName: string,
+  onOutput?: ((chunk: string) => void) | undefined,
 ): Effect.Effect<string, never> {
-  return execToolResult(bin, args, cwd, toolName).pipe(Effect.map((run) => run.stdout));
+  return execToolResult(bin, args, cwd, toolName, onOutput).pipe(
+    Effect.map((run) => run.stdout),
+  );
 }
 
 // ─── Temp-file lifecycle ──────────────────────────────────────────────────────

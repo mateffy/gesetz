@@ -65,12 +65,9 @@ describe('--rule selects rules, and the ones it excludes do not run', () => {
       await writeProject(dir);
       const result = run(dir, ['--rule', 'rule-one', '--format=json', '--all']);
 
-      const envelope = JSON.parse(result.stdout) as {
-        total: number;
-        violations: { rule: string }[];
-      };
-      expect(envelope.total).toBe(1);
-      expect(envelope.violations.map((v) => v.rule)).toEqual(['rule-one']);
+      const envelope = JSON.parse(result.stdout) as { findings: { step: string }[] };
+      expect(envelope.findings).toHaveLength(1);
+      expect(envelope.findings.map((finding) => finding.step)).toEqual(['rule-one']);
 
       const lines = await ranLines(dir);
       expect(lines).toContain('one');
@@ -86,8 +83,8 @@ describe('--rule selects rules, and the ones it excludes do not run', () => {
     try {
       await writeProject(dir);
       const result = run(dir, ['--format=json', '--all']);
-      const envelope = JSON.parse(result.stdout) as { total: number };
-      expect(envelope.total).toBe(2);
+      const envelope = JSON.parse(result.stdout) as { findings: unknown[] };
+      expect(envelope.findings).toHaveLength(2);
       expect((await ranLines(dir)).sort()).toEqual(['one', 'two']);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -119,8 +116,8 @@ describe('--rule selects rules, and the ones it excludes do not run', () => {
     try {
       await writeProject(dir);
       const result = run(dir, ['--rule', 'rule-*', '--format=json', '--all']);
-      const envelope = JSON.parse(result.stdout) as { total: number };
-      expect(envelope.total).toBe(2);
+      const envelope = JSON.parse(result.stdout) as { findings: unknown[] };
+      expect(envelope.findings).toHaveLength(2);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

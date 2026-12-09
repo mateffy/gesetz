@@ -49,7 +49,7 @@ Available presets: blank, generic, react, tanstack-start, laravel.
 gesetz check                          # full scan from project root
 gesetz check --since HEAD~5           # only changed files
 gesetz check --category strictness    # one category
-gesetz check --format=json             # machine-readable envelope for agents
+gesetz check --format=json             # gesetz.result/2: the run, steps, findings
 gesetz check --no-baseline            # ignore the baseline; full inventory
 gesetz check --files src/a.ts         # only this file
 gesetz check --files "src/a.ts,src/b.ts"       # comma-separated
@@ -82,27 +82,31 @@ The data goes to stdout, and everything human — the \`cache:\`, \`scan:\` and 
 lines and the status banner — goes to stderr. So a pipe stays clean:
 
 \`\`\`bash
-gesetz check --format=json | jq '{status, total, summary}'
+gesetz check --format=json | jq '{status, totals, failed: [.steps[] | select(.status == "failed" or .status == "error") | .id]}'
 \`\`\`
 
-\`--format=json\` shows a **preview** of the violations and says so: the envelope's
-\`truncated\` field is how many were left out. Pass \`--all\` when you intend to read
-every one, or you are looking at the first fifty and nothing tells you.
+\`--format=json\` prints the run as \`gesetz.result/2\`: \`status\` (passed, failed,
+error), \`steps[]\` (one per rule: status, counts, duration), \`categories[]\`,
+\`totals\` and \`findings[]\`. It prints the **first 50 findings** and says so only
+through the totals: when \`findings\` is shorter than \`totals.errors + totals.warnings +
+totals.infos\`, there are more. Pass \`--all\` (or \`--max <n>\`) when you intend to
+read every one. Every run is also recorded: \`gesetz runs\` lists them and
+\`gesetz runs show <id> --json\` prints one with every finding.
 
 Grouping and filtering:
 
 \`\`\`bash
 # one entry per file, with the rules that fired there
 gesetz check --format=json --all |
-  jq '[.violations[]] | group_by(.path) | map({path: .[0].path, rules: map(.rule) | unique})'
+  jq '[.findings[]] | group_by(.path) | map({path: .[0].path, rules: map(.step) | unique})'
 
 # only what is under one directory
 gesetz check --format=json --all |
-  jq '[.violations[] | select(.path | startswith("src/"))]'
+  jq '[.findings[] | select(.path | startswith("src/"))]'
 
 # how many per rule
 gesetz check --format=json --all |
-  jq '[.violations[]] | group_by(.rule) | map({rule: .[0].rule, n: length})'
+  jq '[.findings[]] | group_by(.step) | map({rule: .[0].step, n: length})'
 \`\`\`
 
 Without jq:
@@ -110,7 +114,7 @@ Without jq:
 \`\`\`bash
 gesetz check --format=json --all | python3 -c "import json,sys,collections
 d = json.load(sys.stdin)
-print(collections.Counter(v['rule'] for v in d['violations']).most_common())"
+print(collections.Counter(f['step'] for f in d['findings']).most_common())"
 \`\`\`
 
 \`--files <glob>\` is the scope to reach for while you work, and it is what makes a
@@ -139,9 +143,9 @@ coord: reused a run from 2.1s ago — this tree state was already checked
 coord: waited 8.4s for pid 1234, then ran — re-checked 4 changed files; this worktree is shared, so some results may not be yours
 \`\`\`
 
-If you parse stdout instead, read the \`coordination\` block in the JSON envelope.
-**A shared worktree means violations may come from files you did not edit.** When
-\`coordination.mode\` is \`reused\`, the result was not computed from your own run.
+The \`coord:\` line is on stderr whatever the format.
+**A shared worktree means violations may come from files you did not edit.** When it
+says \`reused\`, the result was not computed from your own run.
 
 Escape hatches, when you want a run of your own:
 
@@ -177,16 +181,16 @@ gesetz list --category cleanup        # filter by category
 \`\`\`
 
 ### Agent fix workflow
-1. Run \`gesetz check --format=json\` to get the machine envelope
-2. Read \`summary\` for the lowest-scoring category, then \`categories[]\`
+1. Run \`gesetz check --format=json\` to get the run's result
+2. Read \`steps[]\` for what failed, and \`categories[]\` for the lowest score
 3. For each failing rule in that category, read the guidance:
    \`gesetz list --category <cat>\`
 4. Apply the fix structurally \u2014 never silence diagnostics
-5. Re-run \`gesetz check\` to confirm the score improved and \`baseline.new\` is 0
+5. Re-run \`gesetz check\` to confirm the score improved and no finding is new
 6. Repeat until all categories are at or above threshold and no violation is new
 
 > When stdout is not a TTY or an agent env var is set, \`gesetz check\`
-> automatically emits the JSON envelope \u2014 no flag needed.
+> automatically prints the JSON result \u2014 no flag needed.
 
 ## Key Principles
 

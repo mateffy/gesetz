@@ -19,6 +19,8 @@ import * as nodePath from 'node:path';
 
 const dir = mkdtempSync(nodePath.join(tmpdir(), 'gesetz-test-cache-'));
 process.env['XDG_CACHE_HOME'] = dir;
+// No run recording either: a test of the run store names a directory of its own.
+process.env['GESETZ_RUNS'] = 'off';
 
 process.on('exit', () => {
   try {

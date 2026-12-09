@@ -9,7 +9,14 @@ import * as childProcess from 'node:child_process';
 import { isMatch } from './matcher';
 import { Effect } from 'effect';
 import type { CacheEntry, FileRef } from '../cache';
-import type { CheckServices, File, Violation, Rule, ProjectRuleOutcome } from './rule';
+import type {
+  CheckServices,
+  File,
+  Violation,
+  Rule,
+  ProjectRuleContext,
+  ProjectRuleOutcome,
+} from './rule';
 import { servicesLayer } from './services-layer';
 
 export function resolveChangedFiles(
@@ -133,11 +140,7 @@ function describeCause(cause: unknown): string {
  */
 export async function executeProjectRule(
   rule: Rule,
-  context: {
-    readonly rootDir: string;
-    readonly changedFiles: readonly string[];
-    readonly requestedPaths: readonly string[] | null;
-  },
+  context: ProjectRuleContext,
   services: CheckServices,
   fileFilter: readonly string[] | null,
   throwOnError: boolean,

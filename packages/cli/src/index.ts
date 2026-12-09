@@ -15,8 +15,9 @@ export {
   AGENT_ENV_VARS,
   type OutputFormat,
 } from './format';
-export { MAX_VIOLATIONS, buildEnvelope, formatEnvelope } from './envelope';
-export type { EnvelopeCoordination } from './envelope';
+export { capFindings, formatResult } from './result-format';
+export { gitState, startRecording, stepHeadsOf } from './run-record';
+export type { Recorder, RecorderInput } from './run-record';
 export { SKILL_MARKDOWN } from './skill';
 export { initCommand } from './init';
 export type {

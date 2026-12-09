@@ -72,7 +72,7 @@ describe('a cached violation is dropped when the file it was waiting for appears
   it('still reuses cached results when the file set is unchanged', async () => {
     await writeFile(nodePath.join(dir, 'src/a.ts'), 'export const a = 1;\n');
     const first = await run();
-    expect(await run()).toEqual(first);
+    expect({ ...(await run()), steps: undefined }).toEqual({ ...first, steps: undefined });
   });
 });
 

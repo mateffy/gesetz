@@ -91,8 +91,15 @@ Output (TTY):
 ### 4. Agent / CI mode
 
 ```bash
-# JSON output for agents
+# JSON output for agents: gesetz.result/2 (first 50 findings; --all for every one)
 gesetz check --format=json
+
+# Progress as it happens: gesetz.event/1 lines, to a file or stdout
+gesetz check --events run.ndjson
+
+# Every run is recorded; list and read them later
+gesetz runs
+gesetz runs show --json <id>
 
 # GitHub Actions annotations
 gesetz check --format=ci
@@ -100,6 +107,33 @@ gesetz check --format=ci
 # Only changed files since main
 gesetz check --since main
 ```
+
+### Run results, progress events and the run store
+
+`--format=json` prints one document, **`gesetz.result/2`**: the run (`id`, `root`,
+`startedAt`/`endedAt`, `git` head and dirty, the `request`, gesetz's version, the config's
+`codeFingerprint`, `startedBy`), its `status` (`passed`, `failed`, `error` when a rule could not
+run), one `steps[]` entry per rule (`kind`: `per-file`, `project` or `tool`; `status`: `passed`,
+`failed`, `error`, `skipped`, `cached`; `durationMs`, `files`, `counts`, `error`), `categories[]`,
+`findings[]` (`id`, `step`, `severity`, `path`, `line`, `column`, `endLine`, `endColumn`,
+`message`, `code`, `fix`, `source`) and `totals`. A finding's `id` is its identity across runs:
+the rule, the path, the message and the offending line's text, not its number.
+
+`--events <path|->` writes **`gesetz.event/1`** lines as the run goes: `run.started` (with the
+run and its steps), `scan.progress`, `step.started`, `step.progress` (in the step's own unit:
+`files`, `test files`), `step.findings`, `step.ended`, `run.ended`. Tool adapters report through
+`ctx.progress(...)` and `ctx.findings(...)` in a project rule's context; the vitest adapter
+reports each test file as it finishes.
+
+**Every run is recorded, and kept.** `${GESETZ_RUNS:-${XDG_CACHE_HOME:-~/.cache}/gesetz/runs}/
+<sha256(root)[0..16]>/` holds `root.json`, `index.ndjson` (one line per finished run),
+`live/<id>.events.ndjson` (the events while a run goes), `runs/<yyyy-mm>/<id>.json` (a result
+without finding bodies: `ids` and `at` positions, or `sameAs` another run when the findings are
+the same) and `findings/<yyyy-mm>.ndjson` (each finding's body, written once). Months before the
+current one are packed into `.ndjson.gz` files once a day; nothing is dropped. A run whose process
+died is marked `abandoned` by the next one. `GESETZ_RUNS=off` records nothing; `--run-id <id>`
+and `--started-by <who>` name and label a run. `gesetz runs [--since <id>] [--json]`,
+`gesetz runs show [--json] <id>` and `gesetz runs compact` read and pack the store.
 
 ### 5. Caching & watch mode
 
@@ -177,7 +211,7 @@ gesetz: fail (12 violations)
   1 rule(s) could not run: oxlint — results are incomplete
 ```
 
-The JSON envelope carries the same information as `failedRules`, and a run with
+The JSON result says the same (`status: "error"`, and the step's `status: "error"` with its `error`), and a run with
 any failed rule never passes, regardless of category scores. Fix the tool, or
 remove its rule from the config. If you would rather abort immediately with the
 full error, pass `--throw`:
@@ -543,7 +577,7 @@ gesetz check                              # full scan
 gesetz check --since HEAD~5               # only changed files
 gesetz check --since main                 # diff against a branch
 gesetz check --category strictness        # run one category
-gesetz check --format json                # JSON envelope (agents/CI)
+gesetz check --format json                # gesetz.result/2 (agents/CI)
 gesetz check --format ci                  # GitHub Actions annotations
 gesetz check --threshold 8                # override all thresholds
 gesetz check --files "src/components/**"  # subset of files (tools get only these)

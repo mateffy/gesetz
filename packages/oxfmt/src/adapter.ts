@@ -106,6 +106,7 @@ export function oxfmt(opts: OxfmtOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'oxfmt',
     category: opts.category,
     project: {
       // The engine matches these against file paths, so a directory has to become a

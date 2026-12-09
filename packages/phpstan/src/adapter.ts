@@ -153,6 +153,7 @@ export function phpstan(opts: PhpstanOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'phpstan',
     category: opts.category,
     project: {
       patterns: toolWatchPatterns(projectPatterns),

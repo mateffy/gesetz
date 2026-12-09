@@ -50,7 +50,7 @@ describe('gesetz daemon: the whole lifecycle', () => {
       // With no daemon, the check does the work itself and says that it did.
       const before = run(dir, ['check', '--format=json']);
       expect(before.stderr).toContain('daemon: no answer');
-      expect((JSON.parse(before.stdout) as { total: number }).total).toBe(1);
+      expect((JSON.parse(before.stdout) as { findings: unknown[] }).findings).toHaveLength(1);
 
       const started = run(dir, ['daemon', 'start']);
       expect(started.status).toBe(0);
@@ -68,12 +68,12 @@ describe('gesetz daemon: the whole lifecycle', () => {
       // The same question, answered from the daemon's state.
       const served = run(dir, ['check', '--format=json']);
       expect(served.stderr).toContain('daemon: answered from a state computed');
-      expect((JSON.parse(served.stdout) as { total: number }).total).toBe(1);
+      expect((JSON.parse(served.stdout) as { findings: unknown[] }).findings).toHaveLength(1);
 
       // A filter is a scope, and the answer says what it did *not* decide.
       const scoped = run(dir, ['check', '--rule', 'no-console-calls', '--format=json']);
       expect(scoped.stderr).toContain('daemon: answered');
-      expect((JSON.parse(scoped.stdout) as { total: number }).total).toBe(1);
+      expect((JSON.parse(scoped.stdout) as { findings: unknown[] }).findings).toHaveLength(1);
 
       const stopped = run(dir, ['daemon', 'stop']);
       expect(stopped.status).toBe(0);
@@ -86,7 +86,7 @@ describe('gesetz daemon: the whole lifecycle', () => {
       // And with the daemon gone, the answer is the same answer.
       const after = run(dir, ['check', '--format=json']);
       expect(after.stderr).toContain('daemon: no answer');
-      expect((JSON.parse(after.stdout) as { total: number }).total).toBe(1);
+      expect((JSON.parse(after.stdout) as { findings: unknown[] }).findings).toHaveLength(1);
     } finally {
       // Never leave a daemon behind, however the assertions went.
       run(dir, ['daemon', 'stop']);

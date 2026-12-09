@@ -46,7 +46,9 @@ describe('runAll incremental caching (sqlite storage)', () => {
     expect(first.byRule[0]?.violations[0]?.path).toBe('src/dirty.ts');
 
     const second = await run(config(dbPath));
-    expect(second).toEqual(first);
+    // The same findings and scores; only how each step ran differs (cached now).
+    expect({ ...second, steps: undefined }).toEqual({ ...first, steps: undefined });
+    expect(second.steps?.filter((step) => step.outcome === 'ran')).toEqual([]);
   });
 
   it('re-checks only the edited file', async () => {

@@ -131,6 +131,7 @@ export function pest(opts: PestOptions = {}): Rule {
     replaces,
     description,
     run,
+    tool: 'pest',
     category: opts.category,
     project: {
       // Test outcomes depend on any source change — conservative.

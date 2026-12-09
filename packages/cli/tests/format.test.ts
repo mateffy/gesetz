@@ -5,9 +5,7 @@ import {
   formatStatusBanner,
   formatCategoryTable,
   detectFormat,
-  MAX_VIOLATIONS,
 } from '../src/format';
-import { buildEnvelope, formatEnvelope } from '../src/envelope';
 import type { RunResult, RuleResult, Violation } from '@gesetz/core';
 
 function v(over: Partial<Violation> = {}): Violation {
@@ -49,119 +47,6 @@ function failingResult(violations: Violation[]): RunResult {
     passing: false,
   };
 }
-
-describe('buildEnvelope', () => {
-  it('reports rules that could not run', () => {
-    const env = buildEnvelope({ ...passingResult(), failedRules: ['eslint', 'vitest'] });
-    expect(env.failedRules).toEqual(['eslint', 'vitest']);
-  });
-
-  it('omits failedRules when every rule ran', () => {
-    expect(buildEnvelope(passingResult()).failedRules).toBeUndefined();
-  });
-
-  it('marks a passing run with status=pass and empty violations', () => {
-    const env = buildEnvelope(passingResult());
-    expect(env.status).toBe('pass');
-    expect(env.passing).toBe(true);
-    expect(env.total).toBe(0);
-    expect(env.violations).toEqual([]);
-    expect(env.truncated).toBe(0);
-    expect(env.hint).toBeNull();
-    expect(env.summary).toEqual({});
-    expect(env.categories).toEqual([]);
-  });
-
-  it('flattens violations with stable short keys and the sev enum', () => {
-    const env = buildEnvelope(
-      failingResult([
-        v({ severity: 'error', line: 10, column: 3, message: 'boom' }),
-        v({ severity: 'warn', path: 'b.ts', line: 5 }),
-      ]),
-    );
-    expect(env.violations).toHaveLength(2);
-    expect(env.violations[0]).toEqual({
-      sev: 'error',
-      rule: 'r',
-      path: 'a.ts',
-      line: 10,
-      col: 3,
-      msg: 'boom',
-    });
-    expect(env.violations[1]).toEqual({
-      sev: 'warn',
-      rule: 'r',
-      path: 'b.ts',
-      line: 5,
-      col: null,
-      msg: 'msg',
-    });
-  });
-
-  it('uses col:null (not omitted) when a violation has no column', () => {
-    const env = buildEnvelope(failingResult([v({ line: 1 })]));
-    expect(env.violations[0].col).toBeNull();
-  });
-
-  it('uses line:null when a violation has no line', () => {
-    const env = buildEnvelope(failingResult([v({ line: undefined })]));
-    expect(env.violations[0].line).toBeNull();
-  });
-
-  it('omits rules with zero violations', () => {
-    const result: RunResult = {
-      byRule: [
-        ruleResult({ ruleId: 'empty', violations: [] }),
-        ruleResult({ ruleId: 'has', violations: [v()] }),
-      ],
-      byCategory: [],
-      totalViolations: 1,
-      passing: false,
-    };
-    const env = buildEnvelope(result);
-    expect(env.violations.every((x) => x.rule === 'has')).toBe(true);
-    expect(env.violations).toHaveLength(1);
-  });
-
-  it('caps violations at MAX_VIOLATIONS and sets truncated + hint', () => {
-    const many = Array.from({ length: MAX_VIOLATIONS + 10 }, (_, i) =>
-      v({ line: i + 1, message: 'm' + i }),
-    );
-    const env = buildEnvelope(failingResult(many));
-    expect(env.violations).toHaveLength(MAX_VIOLATIONS);
-    expect(env.truncated).toBe(10);
-    expect(env.hint).toBe('gesetz check --format=json --all');
-    expect(env.total).toBe(MAX_VIOLATIONS + 10);
-  });
-
-  it('--all disables the cap', () => {
-    const many = Array.from({ length: MAX_VIOLATIONS + 5 }, (_, i) => v({ line: i + 1 }));
-    const env = buildEnvelope(failingResult(many), { all: true });
-    expect(env.violations).toHaveLength(MAX_VIOLATIONS + 5);
-    expect(env.truncated).toBe(0);
-    expect(env.hint).toBeNull();
-  });
-
-  it('builds summary as a {category: score} map', () => {
-    const env = buildEnvelope(failingResult([v()]));
-    expect(env.summary).toEqual({ c: 5 });
-  });
-
-  it('includes threshold per category (default 7)', () => {
-    const env = buildEnvelope(failingResult([v()]));
-    expect(env.categories[0].threshold).toBe(7);
-    const env2 = buildEnvelope(failingResult([v()]), { thresholds: { c: 9 } });
-    expect(env2.categories[0].threshold).toBe(9);
-  });
-
-  it('formatEnvelope emits a single JSON line + trailing newline', () => {
-    const out = formatEnvelope(passingResult());
-    expect(out.endsWith('\n')).toBe(true);
-    const lines = out.replace(/\n$/, '').split('\n');
-    expect(lines).toHaveLength(1);
-    expect(() => JSON.parse(out)).not.toThrow();
-  });
-});
 
 describe('formatViolations (pretty, file-grouped)', () => {
   it('groups by file path and sorts lines numerically within a file', () => {
