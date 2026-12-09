@@ -34,6 +34,19 @@ const writeProject = async (dir: string): Promise<void> => {
   );
 };
 
+/** Whether process `pid` is gone within a few seconds. */
+const exited = async (pid: number): Promise<boolean> => {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+};
+
 const run = (cwd: string, args: readonly string[]) =>
   spawnSync(process.execPath, [DIST_MAIN, ...args], { cwd, encoding: 'utf8', timeout: 120_000 });
 
@@ -64,6 +77,7 @@ describe('gesetz daemon: the whole lifecycle', () => {
       expect(status.status).toBe(0);
       expect(status.stdout).toContain('running');
       expect(status.stdout).toMatch(/running — pid \d+/);
+      const pid = Number(/running — pid (\d+)/.exec(status.stdout)?.[1]);
 
       // The same question, answered from the daemon's state.
       const served = run(dir, ['check', '--format=json']);
@@ -78,6 +92,9 @@ describe('gesetz daemon: the whole lifecycle', () => {
       const stopped = run(dir, ['daemon', 'stop']);
       expect(stopped.status).toBe(0);
       expect(stopped.stdout).toContain('stopped');
+      // Stopped means the process is gone, not only its socket: a shutdown request
+      // used to close the socket and leave the process running for ever.
+      expect(await exited(pid)).toBe(true);
 
       const notRunning = run(dir, ['daemon', 'status']);
       expect(notRunning.status).not.toBe(0);

@@ -227,13 +227,17 @@ const runCommand = Command.make(
       );
 
       const stop = (): void => {
-        void server.close().then(() => process.exit(0));
+        void server.close();
       };
       process.on('SIGINT', stop);
       process.on('SIGTERM', stop);
 
       yield* Console.log(`listening on ${socket} — run \`gesetz daemon stop\` to stop it`);
-      yield* Effect.never;
+      // Until the server closes, by a signal or by `gesetz daemon stop`'s shutdown
+      // request. Waiting on `Effect.never` here kept the process alive after a
+      // shutdown request had closed its socket: every stopped daemon lived on.
+      yield* Effect.promise(() => server.closed);
+      yield* Effect.sync(() => process.exit(0));
     }),
 ).pipe(Command.withDescription('Run a daemon in the foreground (for debugging)'));
 

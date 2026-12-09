@@ -110,6 +110,19 @@ describe('control helpers', () => {
     await server.close().catch(() => undefined);
   }, 20_000);
 
+  it('settles `closed` when a shutdown request closes it, so its process can exit', async () => {
+    const server = await startDaemonServer({ socketPath: socketPathFor(dir), runner: fakeRunner() });
+    let settled = false;
+    void server.closed.then(() => {
+      settled = true;
+    });
+    expect(await stopDaemon(socketPathFor(dir))).toBe(true);
+    await server.closed;
+    expect(settled).toBe(true);
+    // A second close (a signal after the request) is the same close, not an error.
+    await server.close();
+  }, 20_000);
+
   it('reports nothing for a daemon that is not there', async () => {
     expect(await daemonStatus(socketPathFor(dir))).toBeNull();
     expect(await stopDaemon(socketPathFor(dir))).toBe(false);

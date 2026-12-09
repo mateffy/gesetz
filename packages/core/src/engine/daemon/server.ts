@@ -84,6 +84,12 @@ export interface DaemonServer {
   readonly stats: DaemonStats;
   /** Stops accepting, answers nothing further, and removes the socket file. */
   close(): Promise<void>;
+  /**
+   * Settles once the server has closed, whoever closed it: `close()`, or a
+   * `shutdown` request (`gesetz daemon stop`). The process hosting the server waits
+   * on it to exit; without it, a stopped daemon's process lived on with no socket.
+   */
+  readonly closed: Promise<void>;
 }
 
 /**
@@ -265,20 +271,31 @@ export async function startDaemonServer<TEnvelope>(
     });
   };
 
+  let markClosed: () => void = () => undefined;
+  const closedPromise = new Promise<void>((resolve) => {
+    markClosed = resolve;
+  });
+  let closing: Promise<void> | null = null;
+
   const server: DaemonServer = {
     socketPath: options.socketPath,
+    closed: closedPromise,
     get stats(): DaemonStats {
       return { startedAt, queued: queue.length, running: limiter.running, answered, lastComputedAt };
     },
-    async close(): Promise<void> {
-      closed = true;
-      await new Promise<void>((resolve) => nodeServer.close(() => resolve()));
-      try {
-        nodeFs.unlinkSync(options.socketPath);
-      } catch {
-        // Already gone. Shutting down must not fail because cleanup had nothing to do.
-        return;
-      }
+    close(): Promise<void> {
+      // Once: a shutdown request and a signal can both arrive.
+      closing ??= (async (): Promise<void> => {
+        closed = true;
+        await new Promise<void>((resolve) => nodeServer.close(() => resolve()));
+        try {
+          nodeFs.unlinkSync(options.socketPath);
+        } catch {
+          // Already gone. Shutting down must not fail because cleanup had nothing to do.
+        }
+        markClosed();
+      })();
+      return closing;
     },
   };
 
