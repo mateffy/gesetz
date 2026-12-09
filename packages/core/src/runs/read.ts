@@ -23,6 +23,26 @@ export function readStoredRun(storeDir: string, entry: RunIndexEntry): StoredRun
   }
 }
 
+/**
+ * Each rule's last recorded duration, in milliseconds, from the newest runs back:
+ * what `--shard` splits by. A cached step took no time worth counting, and a step
+ * without a duration (a per-file rule shares the scan) has none, so both are
+ * skipped. At most `maxRuns` runs are read.
+ */
+export function ruleDurations(storeDir: string, maxRuns = 20): Map<string, number> {
+  const durations = new Map<string, number>();
+  const entries = listRuns(storeDir).filter((entry) => entry.status !== 'abandoned');
+  const oldest = Math.max(0, entries.length - maxRuns);
+  for (let index = entries.length - 1; index >= oldest; index -= 1) {
+    const run = readStoredRun(storeDir, entries[index] as (typeof entries)[number]);
+    for (const step of run?.steps ?? []) {
+      if (durations.has(step.id) || step.status === 'cached' || step.durationMs === null) continue;
+      durations.set(step.id, step.durationMs);
+    }
+  }
+  return durations;
+}
+
 /** Every finding body in the store, by id. */
 export function readFindingBodies(storeDir: string): Map<string, FindingBody> {
   const dir = nodePath.join(storeDir, 'findings');

@@ -7,6 +7,11 @@ import * as nodePath from 'node:path';
 import { Command } from '@effect/cli';
 import { Console, Effect, Option } from 'effect';
 import {
+  parseShard,
+  ruleDurations,
+  runStoreDir,
+  runsBaseDir,
+  shardRules,
   baselinePathFor,
   coordinateRun,
   isValidRunId,
@@ -80,7 +85,31 @@ export const checkCommand = Command.make('check', checkOptions, (opts) =>
       });
       return;
     }
-    const filteredConfig = { ...config, rules: scope.rules };
+    // `--shard k/n`: one part of the selected rules, split by the run store's
+    // last durations so the parts take about as long as each other.
+    const shardText = Option.getOrUndefined(opts.shard);
+    let shardedRules = scope.rules;
+    if (shardText !== undefined) {
+      try {
+        const spec = parseShard(shardText);
+        const base = runsBaseDir();
+        shardedRules = shardRules(
+          scope.rules,
+          spec,
+          base === null ? new Map() : ruleDurations(runStoreDir(base, root)),
+        );
+      } catch (error) {
+        yield* Console.error(error instanceof Error ? error.message : String(error));
+        yield* Effect.sync(() => {
+          process.exitCode = 1;
+        });
+        return;
+      }
+      yield* Console.error(
+        `shard ${shardText}: ${shardedRules.length} of ${scope.rules.length} rules (${shardedRules.map((rule) => rule.id).join(', ') || 'none'})`,
+      );
+    }
+    const filteredConfig = { ...config, rules: shardedRules };
     let workers: number;
     try {
       workers = resolveWorkerCount(Option.getOrUndefined(opts.workers), process.env);
@@ -181,7 +210,8 @@ export const checkCommand = Command.make('check', checkOptions, (opts) =>
       resolveDaemonMode({
         configDaemon: config.daemon,
         flagDaemon: opts.daemon,
-        flagNoDaemon: opts.noDaemon,
+        // A daemon answers whole requests; a shard is not one.
+        flagNoDaemon: opts.noDaemon || shardText !== undefined,
         flagStandalone: standalone,
       }) === 'on'
     ) {
@@ -243,7 +273,7 @@ export const checkCommand = Command.make('check', checkOptions, (opts) =>
           files: fileRequest,
           rules: ruleFilter,
           since: changedSince ?? null,
-          shard: null,
+          shard: shardText ?? null,
         },
         codeFingerprint: config.codeFingerprint ?? '',
         rules: filteredConfig.rules,

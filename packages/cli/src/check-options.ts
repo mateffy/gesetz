@@ -43,6 +43,12 @@ export const checkOptions = {
     ),
     Options.optional,
   ),
+  shard: Options.text('shard').pipe(
+    Options.withDescription(
+      'Run part <k> of <n> of the selected rules (e.g. 2/4), split by their last recorded durations',
+    ),
+    Options.optional,
+  ),
   runId: Options.text('run-id').pipe(
     Options.withDescription('Name the run this check records (letters, digits, - and _)'),
     Options.optional,

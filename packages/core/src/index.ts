@@ -20,6 +20,8 @@ export { runAll, applyExemptions } from './engine/runner';
 export type { RunResult, RuleResult, CategoryScore, RunAllOptions, ScanStats } from './engine/runner';
 export { narrowRunResult } from './engine/aggregate';
 export { filterRules } from './backend/rule-filter';
+export { parseShard, shardRules } from './backend/shard';
+export type { ShardSpec } from './backend/shard';
 export { resolveChangedFiles } from './engine/rule-execution';
 
 // ─── Exec helpers ─────────────────────────────────────────────────────────────

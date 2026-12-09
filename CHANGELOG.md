@@ -7,7 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stopped daemon's process lived on.** `gesetz daemon stop` closed the daemon's socket, and
+  its process kept running (`daemon run` waited on nothing that ended): every stopped daemon
+  stayed behind. The server now settles `closed` however it closes, and the process exits.
+
+### Changed
+
+- The CLI entry (`main.ts`) and the runner are split by concern under the 400-line limit; no
+  behaviour change.
+
 ### Added
+
+- **`@gesetz/command`**: any shell command as a rule — `command({ id, run, cwd?, parse?, report?,
+  patterns?, category?, label? })`. `parse` reads its output with the parsers gesetz already has
+  (`tsc`, `vitest-json`, `junit`) or the `file:line[:column]: [severity:] message` form (`unix`);
+  with `none` (the default) the exit status alone decides. A command the shell cannot run (exit
+  126 or 127, or a signal) is an error step, never a pass; a non-zero exit no parser could place
+  is a finding quoting the output's end. It reports progress and findings, and names what it
+  replaces for `gesetz skill`.
+- **`gesetz check --shard <k>/<n>`**: part k of n of the selected rules, for running one check
+  on n machines. Longest first by each rule's last recorded duration (the run store; a rule
+  without one costs the median), each to the least loaded part; with no history the rules are
+  dealt out in config order. Every rule lands in exactly one part, and n processes given the
+  same history agree. Recorded in the run's `request.shard`; a shard never asks a daemon.
+  `@gesetz/core` exports `parseShard`, `shardRules` and `ruleDurations`; `@gesetz/vitest`
+  exports `parseVitestJson`.
 
 - **`gesetz.result/2`**: `--format=json` prints the run as one document: the run (id, root,
   times, git head and dirty, request, gesetz version, `codeFingerprint`, `startedBy`), a status,

@@ -39,6 +39,8 @@ const external = [
   '@gesetz/phpstan',
   '@gesetz/storybook',
   '@gesetz/phpunit',
+  '@gesetz/command',
+  '@gesetz/tsc',
   'effect',
   '@effect/cli',
   '@effect/platform',

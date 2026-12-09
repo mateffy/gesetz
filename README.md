@@ -582,6 +582,7 @@ gesetz check --format ci                  # GitHub Actions annotations
 gesetz check --threshold 8                # override all thresholds
 gesetz check --files "src/components/**"  # subset of files (tools get only these)
 gesetz check --workers 0                  # no worker threads
+gesetz check --shard 2/4                  # part 2 of 4 of the rules, split by recorded durations
 gesetz check --project-root ./apps/web    # monorepo workspace
 ```
 
@@ -1072,6 +1073,17 @@ Tool adapters **wrap external CLI tools** and normalize their output into the sa
 | `@gesetz/bun-test` | bun:test | JUnit XML bridge via temp file | `bun add -d @gesetz/bun-test` |
 | `@gesetz/storybook` | test-storybook | Jest JSON bridge for Storybook interaction tests | `bun add -d @gesetz/storybook` |
 | `@gesetz/junit` | — | Shared JUnit XML parser (used by bun-test, Pest, PHPUnit) | `bun add -d @gesetz/junit` |
+| `@gesetz/command` | any command | Any shell command as a rule (`pnpm build`, `make test`); its output read as `tsc`, `vitest-json`, `junit`, `file:line: message` (`unix`), or by its exit status alone (`none`). A command that cannot start is an error, never a pass. | `bun add -d @gesetz/command` |
+
+### Any command
+
+```ts
+import { command } from '@gesetz/command';
+
+command({ id: 'build', run: 'pnpm build', parse: 'tsc', category: 'build' });
+command({ id: 'test', run: 'vendor/bin/phpunit --log-junit junit.xml', parse: 'junit', report: 'junit.xml' });
+command({ id: 'docs', run: 'pnpm docs:check', patterns: ['docs'] }); // re-runs when docs/ changes
+```
 
 ### PHP
 

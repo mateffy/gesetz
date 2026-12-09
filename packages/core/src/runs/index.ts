@@ -3,7 +3,7 @@ export { buildRunResultV2, countsOf, findingOf, lineTextsOf, stepStatus } from '
 export type { ResultOptions } from './result';
 export { isValidRunId, newRunId, runStoreDir, runsBaseDir } from './ids';
 export { monthOf, withStoreLock } from './files';
-export { listRuns, readFindingBodies, readStoredRun, showRun } from './read';
+export { listRuns, readFindingBodies, readStoredRun, ruleDurations, showRun } from './read';
 export type { ShownRun } from './read';
 export {
   ABANDONED_AFTER_MS,

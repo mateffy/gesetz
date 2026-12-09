@@ -59,7 +59,12 @@ interface VitestJsonResult {
   }>;
 }
 
-function parseVitestJson(report: string, cwd: string, ruleId: string): Violation[] {
+/**
+ * A `vitest --reporter=json` report as violations, one per failed test, with paths
+ * relative to `cwd`. A report that is not JSON is one error violation: nothing was
+ * checked. Shared with `@gesetz/command`'s `parse: 'vitest-json'`.
+ */
+export function parseVitestJson(report: string, cwd: string, ruleId: string): Violation[] {
   let parsed: VitestJsonResult;
   try {
     parsed = JSON.parse(report) as VitestJsonResult;
