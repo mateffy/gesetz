@@ -5,6 +5,96 @@ All notable changes to **Gesetz** and the `@gesetz/*` packages are documented he
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-rc.9] — 2026-12-09
+
+> A check that is asked about three files now checks three files — the tools
+> included — and a whole run does in seconds what took minutes. Measured on a
+> TypeScript monorepo of 7,700 files (oxlint with its type-aware pass, oxfmt, 30
+> custom rules), under a six-core quota:
+>
+> | Run                                   | 3.0.0-rc.8         | 3.0.0-rc.9         |
+> | ------------------------------------- | ------------------ | ------------------ |
+> | whole project, cold (`--full`)        | 126 s, 4.0 GB peak | 32 s, 5.9 GB peak² |
+> | whole project, nothing changed        | 126 s (`--full`)¹  | 2.2 s, 0.3 GB      |
+> | whole project, one file edited        | 126 s (`--full`)¹  | 29 s (oxlint's pass) |
+> | `--files` two files, cold             | 28 s, 4.4 GB       | 3.6 s, 1.0 GB      |
+> | the scan of the per-file rules        | 106 s              | 22 s               |
+>
+> ¹ The project ran with `--full`, because a rule's cached result did not notice
+> an edit to a helper module its checks call. It does now (see below).
+> ² Two worker threads (about 450 MB each) now run beside oxlint's type-aware
+> pass (about 4.4 GB on its own) instead of before it. `--workers 0` keeps the
+> scan in one thread.
+>
+> The violations reported are identical, all 1,153 of them.
+
+### Added
+
+- **Worker threads for the per-file rules.** A run with at least 200 files to
+  compute spreads the per-file rules over worker threads: `--workers <n>`,
+  `GESETZ_WORKERS`, default 2, `0` for none. Each worker loads the configuration
+  itself, so **a config must not start work as a side effect of being imported**.
+  Rules that ask the file system keep running in the main thread.
+- **Project rules and tools run beside the per-file pass**, all at once, instead of
+  after it and one by one. Their cache keys need only the files' hashes, which the
+  kernel now computes first (`sync`'s `onHashes`).
+- **`ResolvedConfig.codeFingerprint`**: the CLI hashes the config file, every module
+  of the project it loads (a `rules/` folder, a helper), the lockfile and gesetz's
+  version, and every cached result is keyed by it. A rule's own fingerprint is its
+  check functions' source text, which cannot see a helper they call: editing one
+  used to serve the old helper's results until `--full`.
+- `matcherFor` / `isMatch`: compiled glob matchers, cached per pattern list, with
+  micromatch's semantics. `createFileRuleRunner`, `FileRulePool` and
+  `FileRulePoolFactory` (`runAll`'s new `filePool` option). `fakeExecFile`, a test
+  helper for adapters that fake a tool run.
+- `sync` options: `accept` (a stored value for unchanged content answers this run,
+  or `compute` gets it as `previous` and adds what is missing), `prune`,
+  `concurrency`, `onHashes`.
+- **Daemon mode** (`gesetz daemon start|stop|status|run`, `daemon: true` in the
+  config, `--daemon` / `--no-daemon`): a project daemon schedules agents' requests
+  into as few runs as possible. Nothing starts a daemon implicitly. See
+  `.plans/daemon-mode/`.
+
+### Changed
+
+- **Globs are compiled once.** Every `micromatch.isMatch` in the engine went through
+  a compile per call; on the repository above that was 69 CPU seconds of a scan and
+  much of its 66 seconds of garbage collection. All of them use `matcherFor` now.
+- **`--files` and `--rule` share the cache with whole runs.** A scoped run used a
+  cache scope of its own, and a `--rule` run rewrote the whole scope with a
+  fingerprint of fewer rules, so the next whole run started cold. Each file's entry
+  now holds every rule's result beside that rule's fingerprint: a run reuses what
+  matches, computes what is missing, and adds it. A scoped run no longer prunes the
+  other files' entries. The cache key version is bumped: the first run after the
+  upgrade is cold.
+- **A tool adapter handed a `--files` request gets the requested files.** `toolScope`
+  matched the requested paths against the tool's *invocation* patterns raw, so with
+  `pattern: 'packages'` (a directory) or the default `.`, nothing matched and the
+  tool was **skipped** — a scoped run reported a clean lint over files it never
+  linted. It now matches them as watch patterns, makes them relative to the tool's
+  `cwd` (dropping paths outside it), and can narrow to the files a tool reads
+  (`only`). oxlint, oxfmt, ESLint, Prettier and PHPStan pass their location.
+- **`execTool` / `execToolResult` run the tool asynchronously** (`execFile`, not
+  `execFileSync`), so a tool runs beside the scan, and with no output cap: a
+  linter's JSON report over a large project overflowed `execFileSync`'s 1 MB, the
+  tool was killed, and the rule failed. Tests that faked `execFileSync` fake
+  `execFile` now (`fakeExecFile` keeps them readable).
+- `@gesetz/oxlint`: parses the report when oxlint prints a notice line before it
+  ("No files found to lint"), which was reported as "not a JSON report"; a scoped
+  run lints only requested files oxlint lints; `.oxlintrc*`, `oxlint.config.*` and
+  `tsconfig*.json` are in the rule's cache key. `@gesetz/oxfmt`: `.oxfmtrc*` is.
+- `@gesetz/typescript` keeps 8 parsed trees per thread instead of 64: file-major
+  execution needs one or two, and 64 large trees were most of a worker's memory.
+- The SQLite cache commits with `synchronous = NORMAL` (WAL): a run commits once
+  per file, and a cache loses nothing it cannot recompute.
+- `@gesetz/core`'s build cleans `dist/` first. 3.0.0-rc.8 shipped 71 stale chunks
+  from earlier builds beside the 7 it uses.
+
+### Fixed
+
+- A test of the cache kernel's stamp path raced the clock: two same-size writes in
+  one millisecond share a stamp (the documented ceiling). It sets the mtime now.
+
 ## [3.0.0-rc.8] — 2026-10-03
 
 > Two capabilities that were missing for a fleet: an agent can now run **one rule
