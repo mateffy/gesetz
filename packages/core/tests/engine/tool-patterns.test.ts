@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import micromatch from 'micromatch';
-import { scopedPatterns, toolWatchPatterns } from '../../src/engine/tool-patterns';
+import { scopedPatterns, toolScope, toolWatchPatterns } from '../../src/engine/tool-patterns';
 
 describe('toolWatchPatterns', () => {
   it('turns a directory into a recursive glob', () => {
@@ -114,5 +114,100 @@ describe('scopedPatterns', () => {
     // A changed config file is not a file to lint, so the scope comes back null
     // and the tool runs over the project instead.
     expect(scopedPatterns(['.oxfmtrc.json'], toolWatchPatterns(['packages']))).toBeNull();
+  });
+});
+
+describe('toolScope', () => {
+  it('returns the tool patterns unchanged when nothing was requested', () => {
+    const patterns = ['packages', 'src/**/*.ts'];
+    expect(toolScope(null, patterns)).toBe(patterns);
+    expect(toolScope(undefined, patterns)).toBe(patterns);
+  });
+
+  it('a directory pattern covers the files under it', () => {
+    // The bug: raw directory patterns matched nothing, so a scoped run skipped the
+    // tool and reported a clean project.
+    expect(toolScope(['packages/a/x.ts', 'other/y.ts'], ['packages'])).toEqual([
+      'packages/a/x.ts',
+    ]);
+  });
+
+  it('`.` covers every requested file', () => {
+    expect(toolScope(['a.ts', 'deep/nested/b.ts'], ['.'])).toEqual(['a.ts', 'deep/nested/b.ts']);
+  });
+
+  it('answers null when the request matches nothing, so the tool is skipped', () => {
+    expect(toolScope(['other/y.ts'], ['packages'])).toBeNull();
+    expect(toolScope([], ['packages'])).toBeNull();
+  });
+
+  it('makes requested paths relative to the tool cwd and drops those outside it', () => {
+    const scope = toolScope(['web/src/a.ts', 'web/b.ts', 'api/c.ts', 'webby/d.ts'], ['src'], {
+      rootDir: '/project',
+      cwd: '/project/web',
+    });
+    expect(scope).toEqual(['src/a.ts']);
+
+    expect(
+      toolScope(['web/src/a.ts', 'web/b.ts', 'api/c.ts', 'webby/d.ts'], ['.'], {
+        rootDir: '/project',
+        cwd: '/project/web',
+      }),
+    ).toEqual(['src/a.ts', 'b.ts']);
+  });
+
+  it('answers null when every requested path is outside the cwd', () => {
+    expect(
+      toolScope(['api/c.ts'], ['.'], { rootDir: '/project', cwd: '/project/web' }),
+    ).toBeNull();
+  });
+
+  it('a cwd equal to the root keeps the paths as they are', () => {
+    expect(
+      toolScope(['packages/a/x.ts'], ['packages'], { rootDir: '/project', cwd: '/project' }),
+    ).toEqual(['packages/a/x.ts']);
+  });
+
+  it('`only` keeps the files the tool reads', () => {
+    expect(
+      toolScope(['packages/a/x.ts', 'packages/a/readme.md', 'packages/b/y.tsx'], ['packages'], {
+        rootDir: '/project',
+        cwd: '/project',
+        only: ['**/*.{ts,tsx}'],
+      }),
+    ).toEqual(['packages/a/x.ts', 'packages/b/y.tsx']);
+  });
+
+  it('keeps a requested file in a dot directory that `only` (matched with dot) accepts', () => {
+    // `only` is matched with `dot: true`, so a file under `.storybook/` passes it;
+    // the tool's own patterns must not then drop it, or the tool is skipped for a
+    // file a whole run lints.
+    expect(
+      toolScope(['.storybook/main.ts', 'src/a.ts'], ['.'], {
+        rootDir: '/project',
+        cwd: '/project',
+        only: ['**/*.ts'],
+      }),
+    ).toEqual(['.storybook/main.ts', 'src/a.ts']);
+  });
+
+  it('`only` that keeps nothing answers null', () => {
+    expect(
+      toolScope(['packages/a/readme.md'], ['packages'], {
+        rootDir: '/project',
+        cwd: '/project',
+        only: ['**/*.ts'],
+      }),
+    ).toBeNull();
+  });
+
+  it('an empty `only` filters nothing', () => {
+    expect(
+      toolScope(['packages/a/readme.md'], ['packages'], {
+        rootDir: '/project',
+        cwd: '/project',
+        only: [],
+      }),
+    ).toEqual(['packages/a/readme.md']);
   });
 });

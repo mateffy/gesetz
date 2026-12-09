@@ -18,7 +18,9 @@ export default defineConfig({
   entry: ['src/index.ts', 'src/reporters/index.ts'],
   format: ['esm'],
   dts: true,
-  clean: false,
+  // Clean: chunk names are content hashes, so a build over an old dist leaves the
+  // old chunks beside the new ones, and they were published (3.0.0-rc.8 shipped 71).
+  clean: true,
   outExtensions: () => ({ js: '.js', dts: '.d.ts' }),
   external: ['vitest', 'bun:test'],
 });

@@ -10,6 +10,7 @@ import {
   FileFilterLive,
   SyntaxTreeStub,
   ImportResolverDefault,
+  fakeExecFile,
 } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
@@ -24,9 +25,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 vi.mock('node:fs', async () => {
   const actual = await vi.importActual('node:fs');
@@ -58,7 +62,7 @@ describe('bun-test adapter', () => {
     const tmpDir = '/tmp/gesetz-bun-test-1';
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(JUNIT_XML);
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = bunTest({ cwd: '/project', label: 'bun:test' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -77,7 +81,7 @@ describe('bun-test adapter', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
       '<?xml version="1.0"?><testsuites><testsuite tests="1" failures="0"/></testsuites>',
     );
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = bunTest({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -90,8 +94,8 @@ describe('bun-test adapter', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
       '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
     );
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => '');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => ''));
 
     const rule = bunTest({ cwd: '/project', pattern: 'src/utils' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -105,6 +109,7 @@ describe('bun-test adapter', () => {
         expect.stringContaining('--reporter-outfile='),
       ]),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
@@ -114,7 +119,7 @@ describe('bun-test adapter', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
       throw new Error('ENOENT');
     });
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = bunTest({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -130,8 +135,8 @@ describe('bun-test adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = bunTest({ cwd: '/project' });
       await Effect.runPromise(
@@ -151,6 +156,7 @@ describe('bun-test adapter', () => {
         'bun',
         expect.arrayContaining(['src/app/**', 'src/lib/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
@@ -160,8 +166,8 @@ describe('bun-test adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = bunTest({ cwd: '/project', pattern: 'src/custom' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -170,6 +176,7 @@ describe('bun-test adapter', () => {
         'bun',
         expect.arrayContaining(['src/custom']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
@@ -179,8 +186,8 @@ describe('bun-test adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = bunTest({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -199,8 +206,8 @@ describe('bun-test adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = bunTest({ cwd: '/project', pattern: 'src/everything' });
       await Effect.runPromise(

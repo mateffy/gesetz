@@ -30,9 +30,51 @@ export interface SyncOptions<Value> {
   readonly fingerprint?: string | undefined;
   /** Reads a file into `{ content, hash }`. Default: read bytes, sha1, utf8. */
   readonly read?: ((file: FileRef) => Promise<FileSource>) | undefined;
-  /** Computes the cached value for an added or changed file. */
-  readonly compute: (file: FileRef, source: FileSource) => Promise<ComputeResult<Value>>;
+  /**
+   * Computes the cached value for an added or changed file.
+   *
+   * `previous` is the stored value when the file's content is unchanged but
+   * `accept` refused it (it answers a different question, e.g. fewer rules), so
+   * `compute` can keep the parts that still hold and add the rest.
+   */
+  readonly compute: (
+    file: FileRef,
+    source: FileSource,
+    previous: Value | undefined,
+  ) => Promise<ComputeResult<Value>>;
+  /**
+   * Whether a stored value, for unchanged content, answers this run. Default:
+   * always. A value it refuses is recomputed with the stored value as `previous`.
+   */
+  readonly accept?: ((value: Value, file: FileRef) => boolean) | undefined;
+  /**
+   * Drop the entries of files not in `files`. Default true. A run that looks at
+   * part of the project (`--files`) passes false: the other files' entries are
+   * still valid, and dropping them would make the next whole run cold.
+   */
+  readonly prune?: boolean | undefined;
+  /**
+   * How many files are read and computed at once. Default 1. A function is asked
+   * once, after `onHashes`, so a caller can size its work to what is pending.
+   */
+  readonly concurrency?: number | (() => number) | undefined;
+  /**
+   * Called once, before anything is computed, with the content hash of every file
+   * and which files are new or changed. Passing it makes the kernel hash the
+   * pending files first (reading them twice), so work that depends only on the
+   * hashes, such as a project rule's cache key, can start beside the computing.
+   */
+  readonly onHashes?: ((state: HashState) => void) | undefined;
   readonly onProgress?: ((event: SyncProgress) => void) | undefined;
+}
+
+/** What `onHashes` is told: the tree's hashes before any value is computed. */
+export interface HashState {
+  readonly hashes: ReadonlyMap<string, string>;
+  readonly added: readonly string[];
+  readonly changed: readonly string[];
+  /** Files that will be computed: added, changed, or refused by `accept`. */
+  readonly pending: number;
 }
 
 /**
@@ -158,6 +200,7 @@ export async function sync<Value>(options: SyncOptions<Value>): Promise<SyncResu
   const startedAt = Date.now();
   const { scope, store, files, compute } = options;
   const read = options.read ?? defaultRead;
+  const accept = options.accept ?? ((): boolean => true);
 
   const stored = await store.entries<Value>(scope);
   const fingerprintChanged =
@@ -185,7 +228,12 @@ export async function sync<Value>(options: SyncOptions<Value>): Promise<SyncResu
 
     const previous = stored.get(file.path);
     const invalidated = options.force === true || fingerprintChanged;
-    if (!invalidated && previous !== undefined && previous.stamp === stampNow) {
+    if (
+      !invalidated &&
+      previous !== undefined &&
+      previous.stamp === stampNow &&
+      accept(previous.value, file)
+    ) {
       // Unchanged stamp: reuse without touching the file.
       reused.push(file.path);
       hashes.set(file.path, previous.hash);
@@ -195,45 +243,76 @@ export async function sync<Value>(options: SyncOptions<Value>): Promise<SyncResu
     toCompute.push(index);
   }
 
+  if (options.onHashes !== undefined) {
+    // Hash phase: the pending files' hashes, before anything is computed. Their
+    // contents are read again as each is computed, so this never holds the
+    // project's contents in memory either.
+    const early = await mapConcurrent(toCompute, READ_CONCURRENCY, async (index) => {
+      const source = await readSafely(read, files[index] as FileRef);
+      return source === null ? null : source.hash;
+    });
+    const allHashes = new Map(hashes);
+    const earlyAdded: string[] = [];
+    const earlyChanged: string[] = [];
+    toCompute.forEach((index, position) => {
+      const hash = early[position];
+      if (hash === null || hash === undefined) return;
+      const path = (files[index] as FileRef).path;
+      allHashes.set(path, hash);
+      const previous = stored.get(path);
+      if (previous === undefined) earlyAdded.push(path);
+      else if (previous.hash !== hash || options.force === true || fingerprintChanged) {
+        earlyChanged.push(path);
+      }
+    });
+    options.onHashes({
+      hashes: allHashes,
+      added: earlyAdded,
+      changed: earlyChanged,
+      pending: toCompute.length,
+    });
+  }
+
   // Read phase: only the files whose stamp moved (or that have no entry), and only
   // as they are computed, so a warm run never holds the project's contents in
   // memory.
   const total = toCompute.length;
   let done = 0;
-  for (const index of toCompute) {
+  const computeOne = async (index: number): Promise<void> => {
     const file = files[index] as FileRef;
     const stampNow = stamps[index] as string | null;
     const source = await readSafely(read, file);
     if (source === null) {
       keep.delete(file.path); // vanished since the stamp; let pruning drop it
-      continue;
+      return;
     }
     hashes.set(file.path, source.hash);
 
     const previous = stored.get(file.path);
-    if (
+    const sameContent =
       previous !== undefined &&
       previous.hash === source.hash &&
       options.force !== true &&
-      !fingerprintChanged
-    ) {
+      !fingerprintChanged;
+    if (sameContent && accept(previous.value, file)) {
       // The stamp moved but the content did not: reuse the value and refresh the
       // stamp, so the next run takes the fast path again.
       reused.push(file.path);
       values.set(file.path, previous.value);
       if (stampNow !== null) await store.put(scope, file.path, { ...previous, stamp: stampNow });
-      continue;
+      return;
     }
 
     if (previous === undefined) added.push(file.path);
+    else if (sameContent) reused.push(file.path);
     else changed.push(file.path);
 
-    const value = await compute(file, source);
+    const value = await compute(file, source, sameContent ? previous.value : undefined);
     if (value === KEEP_STORED) {
       // Nothing computed for this file this time. Its stored entry stands, and
       // `keep` already holds the path, so pruning leaves it alone too.
       if (previous !== undefined) values.set(file.path, previous.value);
-      continue;
+      return;
     }
     values.set(file.path, value);
     const entry: CacheEntry<Value> = {
@@ -247,10 +326,16 @@ export async function sync<Value>(options: SyncOptions<Value>): Promise<SyncResu
     await store.put(scope, file.path, entry);
     done += 1;
     options.onProgress?.({ done, total, current: file.path });
-  }
+  };
+  const concurrency =
+    typeof options.concurrency === 'function' ? options.concurrency() : options.concurrency;
+  await mapConcurrent(toCompute, Math.max(1, concurrency ?? 1), computeOne);
+  added.sort();
+  changed.sort();
+  reused.sort();
 
   // Prune phase. `keep` holds only files that were successfully read.
-  const removed = await store.prune(scope, keep);
+  const removed = options.prune === false ? [] : await store.prune(scope, keep);
 
   return { values, hashes, added, changed, removed, reused, durationMs: Date.now() - startedAt };
 }

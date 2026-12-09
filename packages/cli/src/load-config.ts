@@ -7,7 +7,9 @@
 import * as nodePath from 'node:path';
 import * as nodeFs from 'node:fs';
 import { Effect } from 'effect';
+import { createHash } from 'node:crypto';
 import { createJiti } from 'jiti';
+import { gesetzVersion } from './version';
 import type { ResolvedConfig } from '@gesetz/core';
 
 const CONFIG_NAMES = [
@@ -41,6 +43,48 @@ export interface LoadConfigOverrides {
    * silently scan the wrong directory.
    */
   readonly projectRootOverride?: boolean | undefined;
+}
+
+/** Lockfiles: a dependency upgrade (a parser, a linter) changes answers without touching a source. */
+const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+
+/**
+ * The configuration's code, as validity material for every cached result: the
+ * config file, every module of the project it loaded (not `node_modules`), the
+ * project's lockfile and this gesetz's version.
+ *
+ * A rule's fingerprint is its check functions' source text, which does not see a
+ * helper module those functions call; this does. Hashing the files costs a few
+ * milliseconds against a cache that otherwise serves a stale answer after an edit
+ * to a rule's helper.
+ */
+export function codeFingerprintOf(
+  configPath: string,
+  loadedModules: readonly string[],
+  projectRoot: string,
+): string {
+  const hash = createHash('sha256');
+  hash.update(`gesetz:${gesetzVersion()}\0`);
+  const modules = new Set([configPath, ...loadedModules]);
+  const local = [...modules]
+    .filter((path) => nodePath.isAbsolute(path) && !path.split(nodePath.sep).includes('node_modules'))
+    .sort();
+  for (const path of local) {
+    hash.update(`${path}\0`);
+    try {
+      hash.update(nodeFs.readFileSync(path, 'latin1'));
+    } catch {
+      hash.update('\0missing');
+    }
+    hash.update('\0');
+  }
+  for (const name of LOCKFILES) {
+    const path = nodePath.join(projectRoot, name);
+    if (!nodeFs.existsSync(path)) continue;
+    hash.update(`${name}\0`);
+    hash.update(nodeFs.readFileSync(path, 'latin1'));
+  }
+  return hash.digest('hex').slice(0, 32);
 }
 
 export function loadConfig(
@@ -93,7 +137,14 @@ export function loadConfig(
         ),
       );
     }
-    const loaded = raw as ResolvedConfig;
+    const loaded: ResolvedConfig = {
+      ...(raw as ResolvedConfig),
+      codeFingerprint: codeFingerprintOf(
+        resolvedConfigPath,
+        Object.keys(jiti.cache ?? {}),
+        overrides?.projectRootOverride === true ? projectRoot : (raw as ResolvedConfig).projectRoot,
+      ),
+    };
 
     // Apply CLI overrides
     const config =

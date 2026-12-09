@@ -4,7 +4,7 @@
  * Kept out of `runner.ts` so that file stays about orchestration and this one about
  * accounting.
  */
-import micromatch from 'micromatch';
+import { isMatch } from './matcher';
 import type { ResolvedConfig } from './config';
 import type { Rule, Violation } from './rule';
 import { applyExemptions, applyExemptionsWithCounts, computeCategoryScores } from './result';
@@ -43,7 +43,7 @@ const buildResult = (
   let violations = input.violationsByRule.get(ruleId) ?? [];
   if (input.fileFilterActive && input.fileFilter !== null) {
     violations = violations.filter((violation) =>
-      micromatch.isMatch(violation.path, [...input.fileFilter ?? []]),
+      isMatch(violation.path, input.fileFilter ?? []),
     );
   }
   if (changedSinceFiles !== null) {
@@ -72,7 +72,7 @@ const rulelessSuppressions = new Map<string, { count: number; rules: Set<string>
  * is not stale — it was simply not looked at.
  */
 const inScope = (path: string): boolean => {
-  if (input.fileFilterActive && input.fileFilter !== null && !micromatch.isMatch(path, [...input.fileFilter ?? []])) {
+  if (input.fileFilterActive && input.fileFilter !== null && !isMatch(path, input.fileFilter ?? [])) {
     return false;
   }
   if (changedSinceFiles !== null && !changedSinceFiles.has(path)) return false;
@@ -171,7 +171,7 @@ export function narrowRunResult(
     if (
       options.fileFilter !== null &&
       options.fileFilter.length > 0 &&
-      !micromatch.isMatch(path, [...options.fileFilter])
+      !isMatch(path, options.fileFilter)
     ) {
       return false;
     }

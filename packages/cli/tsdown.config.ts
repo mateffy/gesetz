@@ -68,6 +68,13 @@ export default defineConfig([
     clean: false,
     banner: { js: '#!/usr/bin/env node' },
   },
+  // The per-file pass's worker thread (`file-pool.ts` starts it beside main.js).
+  {
+    ...shared,
+    entry: ['src/file-worker.ts'],
+    dts: false,
+    clean: false,
+  },
   // The programmatic API entry. clean: false so it doesn't wipe main.js.
   {
     ...shared,

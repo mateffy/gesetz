@@ -221,3 +221,46 @@ export function makeCheckServices(options: MakeCheckServicesOptions = {}): Check
 export function runCheck(check: Check, file: File, services: CheckServices): Promise<Violation[]> {
   return check(file, services);
 }
+
+// ─── fakeExecFile ─────────────────────────────────────────────────────────────
+
+/** How a fake tool answers one call, the way `execFileSync` would: return its stdout, or throw. */
+export type FakeToolRun = (bin: string, args: readonly string[], options: unknown) => string | Buffer;
+
+/**
+ * An implementation for a mocked `child_process.execFile`, built from one written
+ * the way `execFileSync` behaves: return stdout for a clean exit, or throw an error
+ * carrying `status` (the exit code), `stdout`, `stderr`, `code` (`'ENOENT'` for a
+ * missing binary) or `signal`. Tools run through `execTool`/`execToolResult`, which
+ * call `execFile`; this keeps a test's fake tool readable.
+ *
+ * In a test, mock `node:child_process` so `execFile` is a `vi.fn()`, then give it
+ * `fakeExecFile(() => stdout)` as its implementation. (No code example here: the
+ * mocking call written out in this comment would be hoisted by vitest out of the
+ * built bundle of every package that imports this one.)
+ */
+export function fakeExecFile(run: FakeToolRun) {
+  return (
+    bin: string,
+    args: readonly string[],
+    options: unknown,
+    callback: (error: Error | null, stdout: string, stderr: string) => void,
+  ): void => {
+    queueMicrotask(() => {
+      try {
+        callback(null, String(run(bin, args, options)), '');
+      } catch (thrown) {
+        const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+        const fields = error as Error & {
+          status?: unknown;
+          code?: unknown;
+          stdout?: unknown;
+          stderr?: unknown;
+        };
+        // `execFile` reports the exit status as a numeric `code`.
+        if (typeof fields.status === 'number') fields.code = fields.status;
+        callback(error, String(fields.stdout ?? ''), String(fields.stderr ?? ''));
+      }
+    });
+  };
+}

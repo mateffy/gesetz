@@ -19,7 +19,8 @@
  * kept. Tool configuration files are the caller's business: pass them in too so
  * editing the tool's config re-runs the rule.
  */
-import micromatch from 'micromatch';
+import * as nodePath from 'node:path';
+import { isMatch } from './matcher';
 
 export function toolWatchPatterns(patterns: readonly string[]): string[] {
   const out = new Set<string>();
@@ -64,7 +65,7 @@ export function scopedPatterns(
   changedFiles: readonly string[],
   toolPatterns: readonly string[],
 ): string[] | null {
-  const matches = changedFiles.filter((path) => micromatch.some([path], [...toolPatterns]));
+  const matches = changedFiles.filter((path) => isMatch(path, toolPatterns, { dot: true }));
   return matches.length > 0 ? matches : null;
 }
 
@@ -80,11 +81,41 @@ export function scopedPatterns(
  * - **A request.** Only the requested files the tool covers. A request that
  *   matches nothing returns null, and the caller must skip the tool: handing it an
  *   empty list makes it scan nothing and report success.
+ *
+ * A tool's patterns are what it is invoked with, so they are paths relative to its
+ * working directory and often directories (`packages`, `.`). They are matched as
+ * {@link toolWatchPatterns}: matched raw, `packages` covers no file, and a scoped
+ * run used to skip the tool entirely and report a clean project. The requested
+ * paths are relative to the project root; with `location` they are made relative
+ * to the tool's `cwd` first (a path outside it is not the tool's), and the answer
+ * is in the tool's terms. `only` narrows to the files the tool reads at all
+ * (`['**\/*.{ts,tsx}']` for a linter), so it is never handed a file it rejects.
  */
 export function toolScope(
   requestedPaths: readonly string[] | null | undefined,
   toolPatterns: readonly string[],
+  location?: {
+    readonly rootDir: string;
+    readonly cwd: string;
+    readonly only?: readonly string[] | undefined;
+  },
 ): readonly string[] | null {
   if (requestedPaths === null || requestedPaths === undefined) return toolPatterns;
-  return scopedPatterns(requestedPaths, toolPatterns);
+  const inCwd =
+    location === undefined
+      ? [...requestedPaths]
+      : requestedPaths
+          .map((path) =>
+            nodePath
+              .relative(location.cwd, nodePath.resolve(location.rootDir, path))
+              .split(nodePath.sep)
+              .join('/'),
+          )
+          .filter((path) => path !== '' && !path.startsWith('../') && !nodePath.isAbsolute(path));
+  const only = location?.only;
+  const wanted =
+    only === undefined || only.length === 0
+      ? inCwd
+      : inCwd.filter((path) => isMatch(path, only, { dot: true }));
+  return scopedPatterns(wanted, toolWatchPatterns(toolPatterns));
 }

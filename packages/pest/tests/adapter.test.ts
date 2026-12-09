@@ -10,6 +10,7 @@ import {
   FileFilterLive,
   SyntaxTreeStub,
   ImportResolverDefault,
+  fakeExecFile,
 } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
@@ -24,9 +25,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 vi.mock('node:fs', async () => {
   const actual = await vi.importActual('node:fs');
@@ -58,7 +62,7 @@ describe('pest adapter', () => {
     const tmpDir = '/tmp/gesetz-pest-test-1';
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(JUNIT_XML);
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = pest({ cwd: '/project', label: 'Pest' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -77,7 +81,7 @@ describe('pest adapter', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
       '<?xml version="1.0"?><testsuites><testsuite tests="1" failures="0"/></testsuites>',
     );
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = pest({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -90,8 +94,8 @@ describe('pest adapter', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
       '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
     );
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => '');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => ''));
 
     const rule = pest({ cwd: '/project', extraArgs: ['--parallel'], pattern: 'tests/Unit' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -106,6 +110,7 @@ describe('pest adapter', () => {
         'tests/Unit',
       ]),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
@@ -115,7 +120,7 @@ describe('pest adapter', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
       throw new Error('ENOENT');
     });
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = pest({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -131,8 +136,8 @@ describe('pest adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = pest({ cwd: '/project' });
       await Effect.runPromise(
@@ -152,6 +157,7 @@ describe('pest adapter', () => {
         'vendor/bin/pest',
         expect.arrayContaining(['tests/Unit/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
@@ -161,8 +167,8 @@ describe('pest adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = pest({ cwd: '/project', pattern: 'tests/Custom' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -171,6 +177,7 @@ describe('pest adapter', () => {
         'vendor/bin/pest',
         expect.arrayContaining(['tests/Custom']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
@@ -180,8 +187,8 @@ describe('pest adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = pest({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -206,8 +213,8 @@ describe('pest adapter', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = pest({ cwd: '/project', pattern: 'tests/Everything' });
       await Effect.runPromise(

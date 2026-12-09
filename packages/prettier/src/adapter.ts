@@ -121,7 +121,7 @@ export function prettier(opts: PrettierOptions = {}): Rule {
         const { bin, cwd } = locate(ctx.rootDir);
         // A `--files` request narrows what the tool looks at; without one it runs
         // over its own patterns, which is what its cached result is keyed by.
-        const scope = toolScope(ctx.requestedPaths, defaultPatterns);
+        const scope = toolScope(ctx.requestedPaths, defaultPatterns, { rootDir: ctx.rootDir, cwd });
         if (scope === null) return Promise.resolve([]);
         return executePrettier(opts, id, bin, cwd, scope);
       },

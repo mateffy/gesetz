@@ -160,7 +160,7 @@ export function phpstan(opts: PhpstanOptions = {}): Rule {
         const { bin, cwd } = locate(ctx.rootDir);
         // A `--files` request narrows what the tool looks at; without one it runs
         // over its own patterns, which is what its cached result is keyed by.
-        const scope = toolScope(ctx.requestedPaths, projectPatterns);
+        const scope = toolScope(ctx.requestedPaths, projectPatterns, { rootDir: ctx.rootDir, cwd });
         if (scope === null) return Promise.resolve([]);
         return executePhpstan(opts, id, bin, cwd, memoryLimit, scope);
       },

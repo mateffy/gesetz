@@ -4,7 +4,7 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import { Effect, Layer } from 'effect';
 import { storybook } from '../src/adapter';
-import { MemoryFileSystem, ProjectRootLive, FileFilterLive, SyntaxTreeStub, ImportResolverDefault } from '@gesetz/core';
+import { MemoryFileSystem, ProjectRootLive, FileFilterLive, SyntaxTreeStub, ImportResolverDefault, fakeExecFile } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
   MemoryFileSystem({}),
@@ -28,9 +28,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 // Jest-compatible JSON emitted by `test-storybook --json --outputFile <file>`
 const STORYBOOK_JSON = JSON.stringify({
@@ -69,9 +72,9 @@ describe('storybook', () => {
     const tmpFile = nodePath.join(tmpDir, 'results.json');
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(STORYBOOK_JSON);
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('exit 1'), { status: 1, stdout: '' });
-    });
+    }));
 
     const rule = storybook({ cwd: '/project', url: 'http://localhost:6006' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -88,8 +91,8 @@ describe('storybook', () => {
     const tmpDir = '/tmp/gesetz-storybook-test-2';
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('{}');
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => '');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => ''));
 
     const rule = storybook({ cwd: '/project', url: 'http://localhost:9009' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -98,6 +101,7 @@ describe('storybook', () => {
       expect.any(String),
       expect.arrayContaining(['--url', 'http://localhost:9009', '--ci']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
@@ -107,7 +111,7 @@ describe('storybook', () => {
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
       JSON.stringify({ numFailedTests: 0, testResults: [] }),
     );
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = storybook({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));

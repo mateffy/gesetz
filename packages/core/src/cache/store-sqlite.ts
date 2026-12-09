@@ -175,6 +175,9 @@ function toEntry<Value>(row: Row): CacheEntry<Value> | undefined {
  */
 function prepareSchema(db: SqliteLikeDatabase): void {
   db.exec('PRAGMA journal_mode = WAL');
+  // A cache: losing the last writes to a power cut costs a recompute, not data.
+  // NORMAL skips the fsync on every commit, and a run commits once per file.
+  db.exec('PRAGMA synchronous = NORMAL');
   // A shared cache file can have several gesetz processes writing to it; wait
   // for the lock instead of failing with SQLITE_BUSY.
   db.exec('PRAGMA busy_timeout = 5000');

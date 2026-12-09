@@ -44,6 +44,7 @@ const DAEMON_WAIT_MS = 120_000;
 import { watchForChanges } from './watch';
 import { detectFormat, formatCategoryTable, formatCi, formatExemptionNotices, formatList, formatStatusBanner, formatViolations, type OutputFormat } from './format';
 import { formatEnvelope } from './envelope';
+import { filePoolFactory, resolveWorkerCount } from './file-pool';
 import { initCommand } from './init';
 
 /** Debounce for watch-mode re-runs, in milliseconds. */
@@ -122,6 +123,12 @@ const checkCommand = Command.make(
       ),
       Options.withDefault(false),
     ),
+    workers: Options.integer('workers').pipe(
+      Options.withDescription(
+        'Worker threads for the per-file rules (0: none; default 2). GESETZ_WORKERS overrides the default.',
+      ),
+      Options.optional,
+    ),
     jobs: Options.integer('jobs').pipe(
       Options.withDescription(
         'How many gesetz check runs may proceed at once in this worktree (default 1). GESETZ_JOBS overrides.',
@@ -182,6 +189,22 @@ const checkCommand = Command.make(
         return;
       }
       const filteredConfig = { ...config, rules: scope.rules };
+      let workers: number;
+      try {
+        workers = resolveWorkerCount(Option.getOrUndefined(opts.workers), process.env);
+      } catch (error) {
+        yield* Console.error(error instanceof Error ? error.message : String(error));
+        yield* Effect.sync(() => {
+          process.exitCode = 1;
+        });
+        return;
+      }
+      const filePool = filePoolFactory({
+        workers,
+        projectRoot: root,
+        configPath,
+        projectRootOverride: Option.isSome(opts.projectRoot),
+      });
       const thresholds = scope.thresholds;
 
       // Resolves the baseline once per command. `--baseline` demands the file;
@@ -333,6 +356,7 @@ const checkCommand = Command.make(
                     baseline,
                     fileFilter: fileRequest,
                     throwOnRuleError: opts.throwOnError,
+                    filePool,
                     onScan: (scan) => {
                       lastScan = scan;
                       process.stderr.write(

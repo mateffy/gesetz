@@ -18,7 +18,7 @@
  *      their content fingerprints whether or not a given rule looked at them, so
  *      the next run that covers them re-checks them.
  */
-import micromatch from 'micromatch';
+import { isMatch } from '../engine/matcher';
 import type { Rule } from '../engine/rule';
 
 /**
@@ -28,7 +28,7 @@ import type { Rule } from '../engine/rule';
 export function expandRequest(paths: readonly string[], globs: readonly string[]): string[] {
   const wanted = globs.filter((glob) => glob.trim() !== '');
   if (wanted.length === 0) return [...paths];
-  return paths.filter((path) => micromatch.some([path], [...wanted]));
+  return paths.filter((path) => isMatch(path, wanted));
 }
 
 /** Every path a rule declares an interest in. Empty when it declares none. */
@@ -41,8 +41,8 @@ function ruleCovers(rule: Rule, path: string): boolean {
   const patterns = patternsOf(rule);
   if (patterns.length === 0) return true;
   const exclusions = rule.perFile?.exclusions ?? [];
-  if (exclusions.length > 0 && micromatch.some([path], [...exclusions])) return false;
-  return micromatch.some([path], [...patterns]);
+  if (exclusions.length > 0 && isMatch(path, exclusions)) return false;
+  return isMatch(path, patterns);
 }
 
 /**

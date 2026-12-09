@@ -2,7 +2,7 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import { Context, Effect, Layer } from 'effect';
 import fastGlob from 'fast-glob';
-import micromatch from 'micromatch';
+import { isMatch } from '../engine/matcher';
 import type { File } from '../engine/rule';
 import { FileReadError, GlobError } from '../engine/errors';
 
@@ -60,7 +60,7 @@ export const FileFilterLive = (
     matches: (p) =>
       patterns === null || patterns.length === 0
         ? true
-        : micromatch.isMatch(p, patterns),
+        : isMatch(p, patterns),
   });
 
 export const FileSystemLive: Layer.Layer<FileSystem> = Layer.effect(
@@ -180,7 +180,7 @@ export const MemoryFileSystem = (files: Record<string, string>): Layer.Layer<Fil
 
       const matched = Object.entries(files).filter(([p]) => {
         const relativePath = nodePath.isAbsolute(p) ? nodePath.relative(effectiveCwd, p) : p;
-        return micromatch.isMatch(relativePath, patterns);
+        return isMatch(relativePath, patterns);
       });
 
       return Effect.succeed(

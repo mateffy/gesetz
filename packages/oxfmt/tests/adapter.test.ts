@@ -8,6 +8,7 @@ import {
   FileFilterLive,
   SyntaxTreeStub,
   ImportResolverDefault,
+  fakeExecFile,
 } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
@@ -22,9 +23,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 describe('oxfmt adapter', () => {
   beforeEach(() => {
@@ -33,9 +37,9 @@ describe('oxfmt adapter', () => {
   });
 
   it('maps unformatted files to warning violations', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(
+    execFileMock().mockImplementation(fakeExecFile(
       () => 'src/main.rs\nsrc/lib.rs',
-    );
+    ));
 
     const rule = oxfmt({ cwd: '/project', label: 'oxfmt' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -50,7 +54,7 @@ describe('oxfmt adapter', () => {
   it('returns empty array when all files are formatted', async () => {
     // A clean --list-different run exits 0 and prints nothing. A non-zero exit
     // with empty stdout is a tool that could not run; execTool dies on it.
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => '');
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
 
     const rule = oxfmt({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -58,8 +62,8 @@ describe('oxfmt adapter', () => {
   });
 
   it('passes config file option with -c', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => '');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => ''));
 
     const rule = oxfmt({ cwd: '/project', configFile: 'oxfmt.toml' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -68,13 +72,14 @@ describe('oxfmt adapter', () => {
       expect.any(String),
       expect.arrayContaining(['--list-different', '.', '-c', 'oxfmt.toml']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
   it('handles absolute paths by making them relative', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(
+    execFileMock().mockImplementation(fakeExecFile(
       () => '/project/src/main.rs',
-    );
+    ));
 
     const rule = oxfmt({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -83,12 +88,12 @@ describe('oxfmt adapter', () => {
   });
 
   describe('project runs honour a --files request', () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
+    const spy = execFileMock();
     const argsOf = (): string[] =>
-      (childProcess.execFileSync as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1] as string[];
+      execFileMock().mock.calls.at(-1)?.[1] as string[];
 
     it('runs over its own patterns when nothing was requested', async () => {
-      spy.mockImplementation(() => '');
+      spy.mockImplementation(fakeExecFile(() => ''));
       const rule = oxfmt({ pattern: 'src/**/*.ts', cwd: '/project', bin: 'oxfmt' });
       await rule.project!.run({
         rootDir: '/project',
@@ -99,7 +104,7 @@ describe('oxfmt adapter', () => {
     });
 
     it('runs over the requested files when there is one', async () => {
-      spy.mockImplementation(() => '');
+      spy.mockImplementation(fakeExecFile(() => ''));
       const rule = oxfmt({ pattern: 'src/**/*.ts', cwd: '/project', bin: 'oxfmt' });
       await rule.project!.run({
         rootDir: '/project',
@@ -110,7 +115,7 @@ describe('oxfmt adapter', () => {
     });
 
     it('does not call the tool at all when the request matches none of its files', async () => {
-      spy.mockImplementation(() => '');
+      spy.mockImplementation(fakeExecFile(() => ''));
       const rule = oxfmt({ pattern: 'src/**/*.ts', cwd: '/project', bin: 'oxfmt' });
       await rule.project!.run({
         rootDir: '/project',
@@ -119,14 +124,14 @@ describe('oxfmt adapter', () => {
       });
       // Handing the tool an empty list would make it scan nothing and report
       // success, so the adapter must skip it instead.
-      expect(childProcess.execFileSync).not.toHaveBeenCalled();
+      expect(childProcess.execFile).not.toHaveBeenCalled();
     });
   });
 
   describe('FileFilter integration', () => {
     it('passes FileFilter patterns when --files is active', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = oxfmt({ cwd: '/project' });
       await Effect.runPromise(
@@ -146,12 +151,13 @@ describe('oxfmt adapter', () => {
         expect.any(String),
         expect.arrayContaining(['--list-different', 'src/app/**', 'src/lib/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('uses adapter pattern when FileFilter is null', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = oxfmt({ cwd: '/project', pattern: 'src/custom' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -160,12 +166,13 @@ describe('oxfmt adapter', () => {
         expect.any(String),
         expect.arrayContaining(['src/custom']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('defaults to ["."] when no pattern and no FileFilter', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = oxfmt({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -174,12 +181,13 @@ describe('oxfmt adapter', () => {
         expect.any(String),
         expect.arrayContaining(['.']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('FileFilter patterns override adapter pattern', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = oxfmt({ cwd: '/project', pattern: 'src/everything' });
       await Effect.runPromise(

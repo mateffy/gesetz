@@ -2,7 +2,7 @@ export type { CacheEntry, CacheStore, FileRef } from './types';
 export { hashBytes, hashValue } from './hash';
 export { KEEP_STORED, sync } from './kernel';
 export type { ComputeResult } from './kernel';
-export type { FileSource, SyncOptions, SyncProgress, SyncResult } from './kernel';
+export type { FileSource, HashState, SyncOptions, SyncProgress, SyncResult } from './kernel';
 export {
   getCacheDriver,
   registerCacheDriver,

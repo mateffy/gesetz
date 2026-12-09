@@ -10,6 +10,7 @@ import {
   FileFilterLive,
   SyntaxTreeStub,
   ImportResolverDefault,
+  fakeExecFile,
 } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
@@ -24,9 +25,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 /**
  * Stands in for the tool: writes the report where the adapter asked for it.
@@ -72,9 +76,9 @@ describe('vitest adapter', () => {
   });
 
   it('parses failed test assertions from JSON output', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(
+    execFileMock().mockImplementation(fakeExecFile(
       writesReport(VITEST_JSON),
-    );
+    ));
 
     const rule = vitest({ cwd: '/project', label: 'Vitest' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -88,9 +92,9 @@ describe('vitest adapter', () => {
   });
 
   it('returns empty array when all tests pass', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(
+    execFileMock().mockImplementation(fakeExecFile(
       writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })),
-    );
+    ));
 
     const rule = vitest({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -98,8 +102,8 @@ describe('vitest adapter', () => {
   });
 
   it('passes config file and project options', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
 
     const rule = vitest({
       cwd: '/project',
@@ -121,12 +125,13 @@ describe('vitest adapter', () => {
         'component',
       ]),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
   it('passes pattern as positional args', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
 
     const rule = vitest({ cwd: '/project', pattern: ['src/utils', 'src/helpers'] });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -135,11 +140,12 @@ describe('vitest adapter', () => {
       expect.any(String),
       expect.arrayContaining(['src/utils', 'src/helpers']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
   it('reports a violation when stdout is not valid JSON', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => 'not json');
+    execFileMock().mockImplementation(fakeExecFile(() => 'not json'));
 
     const rule = vitest({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -149,8 +155,8 @@ describe('vitest adapter', () => {
 
   describe('FileFilter integration', () => {
     it('passes FileFilter patterns to vitest when --files is active', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
 
       const rule = vitest({ cwd: '/project' });
       await Effect.runPromise(
@@ -170,12 +176,13 @@ describe('vitest adapter', () => {
         expect.any(String),
         expect.arrayContaining(['src/app/**', 'src/lib/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('uses adapter pattern when FileFilter is null', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
 
       const rule = vitest({ cwd: '/project', pattern: 'src/custom.test.ts' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -184,12 +191,13 @@ describe('vitest adapter', () => {
         expect.any(String),
         expect.arrayContaining(['src/custom.test.ts']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('runs full suite when no pattern and no FileFilter', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
 
       const rule = vitest({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -209,8 +217,8 @@ describe('vitest adapter', () => {
     });
 
     it('FileFilter patterns override adapter pattern', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
 
       const rule = vitest({ cwd: '/project', pattern: 'src/everything.test.ts' });
       await Effect.runPromise(
@@ -233,7 +241,7 @@ describe('vitest adapter', () => {
   });
 
   describe('project runs execute only the tests that cover the files in play', () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
+    const spy = execFileMock();
     const argsOf = (): string[] =>
       (spy.mock.calls.at(-1)?.[1] as string[]) ?? [];
 
@@ -254,7 +262,7 @@ describe('vitest adapter', () => {
     };
 
     it('passes the test that covers a changed source file', async () => {
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
       const root = await project(['src/utils/math.ts', 'src/utils/math.test.ts']);
       const rule = vitest({ cwd: root, project: ['unit'] });
 
@@ -269,7 +277,7 @@ describe('vitest adapter', () => {
     });
 
     it('runs a changed test file itself', async () => {
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
       const root = await project(['src/utils/math.test.ts']);
       const rule = vitest({ cwd: root });
 
@@ -285,7 +293,7 @@ describe('vitest adapter', () => {
     it('does not call the runner at all when no test covers the file in play', async () => {
       // Otherwise the run has no filter and executes the whole suite, which is
       // exactly the cost this scope exists to avoid.
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
       const root = await project(['src/utils/math.ts']);
       const rule = vitest({ cwd: root });
 
@@ -299,7 +307,7 @@ describe('vitest adapter', () => {
     });
 
     it('prefers the requested files over the changed ones', async () => {
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
       const root = await project([
         'src/a.ts',
         'src/a.test.ts',
@@ -319,7 +327,7 @@ describe('vitest adapter', () => {
     });
 
     it('accepts a project-specific suffix list', async () => {
-      spy.mockImplementation(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] })));
+      spy.mockImplementation(fakeExecFile(writesReport(JSON.stringify({ numFailedTests: 0, testResults: [] }))));
       const root = await project(['src/a.ts', 'src/a.spec.ts']);
       const rule = vitest({ cwd: root, testSuffixes: ['.spec.ts'] });
 

@@ -16,8 +16,13 @@ import { js, jsx, ts, tsx } from '@ast-grep/napi';
 import type { SgNode } from '@ast-grep/napi';
 import { parseSync as oxcParseSync, type ParseResult } from 'oxc-parser';
 
-/** Maximum entries per cache. File-major execution means a handful are live. */
-const MAX_ENTRIES = 64;
+/**
+ * Maximum entries per cache. File-major execution means a handful are live: one
+ * file per thread, or two while a worker has the next one queued. A parsed tree
+ * of a large file is megabytes, so 64 of them per thread was most of a worker's
+ * memory and bought nothing.
+ */
+const MAX_ENTRIES = 8;
 
 /** Pick the ast-grep parser for a file extension (including the dot). */
 export function pickAstGrepParser(ext: string): typeof ts {

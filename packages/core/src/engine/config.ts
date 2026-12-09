@@ -118,6 +118,16 @@ export interface ResolvedConfig {
    * summoned it.
    */
   readonly daemon: boolean;
+  /**
+   * Validity material for the configuration's own code: the config file, every
+   * project module it loads (the rules' helpers included) and the project's
+   * lockfile. The CLI's loader sets it, and every cached result is keyed by it.
+   *
+   * A rule's own fingerprint is its check functions' source text, which cannot see
+   * a helper those functions call. Without this, editing such a helper would serve
+   * results computed by the old one until `--full`.
+   */
+  readonly codeFingerprint?: string | undefined;
 }
 
 /**

@@ -98,13 +98,22 @@ describe('--files reduces the work, not just the report', () => {
     );
     expect(first.slice().sort()).toEqual(['src/a.ts', 'src/b.ts']);
 
+    // A scoped run shares the whole run's cache: an unchanged requested file is
+    // answered from it, not recomputed.
+    const reused: string[] = [];
+    const cached = await run([
+      select('src/**/*.ts').label('Flag bad').category('cleanup').check(recording(reused)),
+    ], ['src/a.ts']);
+    expect(reused).toEqual([]);
+    expect(violationsFor(cached, 'flag-bad').map((v) => v.path)).toEqual(['src/a.ts']);
+
+    // Both files change; a scoped run recomputes only the one it was asked about.
+    await write('src/a.ts', 'export const a = "BAD"; // edited\n');
+    await write('src/b.ts', 'export const b = "BAD"; // edited\n');
     const seen: string[] = [];
     const scoped = await run([
       select('src/**/*.ts').label('Flag bad').category('cleanup').check(recording(seen)),
     ], ['src/a.ts']);
-
-    // A scoped run touches only the files it was asked about, and it has its own
-    // cache scope, so the unscoped results are neither recomputed nor disturbed.
     expect(seen).toEqual(['src/a.ts']);
     expect(violationsFor(scoped, 'flag-bad').map((v) => v.path)).toEqual(['src/a.ts']);
 

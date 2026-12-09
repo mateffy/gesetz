@@ -111,13 +111,18 @@ export function oxfmt(opts: OxfmtOptions = {}): Rule {
       // The engine matches these against file paths, so a directory has to become a
       // glob: `immoui/src/` matches nothing, and a rule that covers nothing cannot
       // be cached at all.
-      patterns: opts.pattern !== undefined ? toolWatchPatterns(defaultPatterns) : ['**/*'],
+      // Its configuration is in the key too, so editing it re-runs the formatter.
+      patterns: [
+        ...(opts.pattern !== undefined ? toolWatchPatterns(defaultPatterns) : ['**/*']),
+        '**/.oxfmtrc*',
+      ],
       run: (ctx) => {
-        // A `--files` request narrows what the tool looks at; without one it runs
-        // over its own patterns, which is what its cached result is keyed by.
-        const scope = toolScope(ctx.requestedPaths, defaultPatterns);
-        if (scope === null) return Promise.resolve([]);
         const { bin, cwd } = locate(ctx.rootDir);
+        // A `--files` request narrows what the tool looks at to the requested files;
+        // without one it runs over its own patterns, which is what its cached result
+        // is keyed by. oxfmt skips a file it does not format.
+        const scope = toolScope(ctx.requestedPaths, defaultPatterns, { rootDir: ctx.rootDir, cwd });
+        if (scope === null) return Promise.resolve([]);
         return executeOxfmt(opts, id, bin, cwd, scope);
       },
     },

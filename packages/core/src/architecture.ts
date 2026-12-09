@@ -28,7 +28,7 @@
  */
 import * as nodePath from 'node:path';
 import { Effect } from 'effect';
-import micromatch from 'micromatch';
+import { isMatch } from './engine/matcher';
 import { FileSystem, ProjectRoot } from './services/fs';
 import { SyntaxTree } from './services/syntax-tree';
 import type { ParsedImport } from './services/syntax-tree';
@@ -131,7 +131,7 @@ function buildLayerIndex(config: ArchitectureConfig, files: readonly File[]): La
 
   for (const file of files) {
     const layer = config.layers.find((candidate) =>
-      micromatch.isMatch(
+      isMatch(
         file.path,
         Array.isArray(candidate.pattern) ? candidate.pattern : [candidate.pattern],
       ),

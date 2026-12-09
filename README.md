@@ -126,11 +126,26 @@ gesetz check --watch  # re-run incrementally on every file change
   `GESETZ_DB=<path>` sets the file; `storage: { kind: 'sqlite', path }` sets it;
   otherwise the shared cache. If the shared location is not writable (read-only
   `$HOME`, some containers) gesetz falls back to `<project>/.gesetz/cache.db`.
-- Editing `gesetz.config.ts` invalidates the cache automatically (rule
-  fingerprints); exemptions, thresholds, `--files`, and `--since` are
-  aggregation-time filters and never trigger a rescan. Adding or removing a file
-  also invalidates the per-file results, because checks such as `requireSibling`
-  inspect other files — editing a file only re-checks that file.
+- Editing `gesetz.config.ts`, **or any module of your project it imports** (a
+  rules folder, a helper a check calls), invalidates the cache automatically, and
+  so does a change to the lockfile or to gesetz's version. Exemptions, thresholds
+  and `--since` are aggregation-time filters and never trigger a rescan. Rules that
+  ask the file system (`requireSibling`, `requireTest`) are keyed by the set of
+  paths, so adding or removing a file re-runs them — editing a file only re-checks
+  that file.
+- **`--files` and `--rule` share the cache with whole runs.** A scoped run answers
+  an unchanged file from the cache, computes only what is missing, and stores what
+  it computed, so the next whole run does not start cold. Each file's entry holds
+  every rule's result beside that rule's fingerprint.
+- **Tools see only the requested files.** With `--files`, a tool adapter (oxlint,
+  oxfmt, ESLint, Prettier, PHPStan, tsc) is handed only the requested files it
+  covers, made relative to its `cwd` — never its whole directory, and never a
+  glob it does not expand. A tool runs as a child process beside the scan.
+- **Worker threads.** A run with many files to compute spreads the per-file rules
+  over worker threads (`--workers <n>`, `GESETZ_WORKERS`; default 2, which leaves
+  the cores to the tools running beside the scan; `0` keeps everything in one
+  thread). Each worker loads the config
+  itself, so a config must not start work as a side effect of being imported.
 - Persistence needs a SQLite driver. The built-in `node:sqlite` covers Node
   ≥ 23.4 (or ≥ 22.5 with `--experimental-sqlite`). On other runtimes — Bun,
   older Node — gesetz prints one notice and runs **without a cache**. To enable
@@ -531,7 +546,8 @@ gesetz check --category strictness        # run one category
 gesetz check --format json                # JSON envelope (agents/CI)
 gesetz check --format ci                  # GitHub Actions annotations
 gesetz check --threshold 8                # override all thresholds
-gesetz check --files "src/components/**"  # subset of files
+gesetz check --files "src/components/**"  # subset of files (tools get only these)
+gesetz check --workers 0                  # no worker threads
 gesetz check --project-root ./apps/web    # monorepo workspace
 ```
 

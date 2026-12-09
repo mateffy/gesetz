@@ -94,8 +94,14 @@ export type {
 } from './engine/rule';
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
-export { makeFile, makeCheckServices, runCheck } from './test-helpers';
-export type { MakeCheckServicesOptions } from './test-helpers';
+export { fakeExecFile, makeFile, makeCheckServices, runCheck } from './test-helpers';
+export type { FakeToolRun, MakeCheckServicesOptions } from './test-helpers';
+
+// ─── Matching and per-file execution ──────────────────────────────────────────
+export { isMatch, matcherFor } from './engine/matcher';
+export type { MatcherOptions, PathMatcher } from './engine/matcher';
+export { createFileRuleRunner } from './engine/file-rules';
+export type { FileRulePool, FileRulePoolFactory, FileRuleRunner } from './engine/file-rules';
 
 // ─── Primitive checks (language-agnostic) ─────────────────────────────────────
 export {

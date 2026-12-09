@@ -6,6 +6,58 @@ If you are a coding agent tasked with upgrading a codebase, read the section for
 
 ---
 
+## v3.0.0-rc.9 — Worker threads, a shared cache for scoped runs, tools that see only the requested files
+
+### One-line summary
+
+Nothing in a config has to change, unless the config **does work when it is
+imported**: worker threads load it once each. Tests that fake a tool through
+`child_process.execFileSync` fake `execFile` instead.
+
+### What changed for consumers
+
+- **A config is imported once per worker thread.** A run with many files to
+  compute loads `gesetz.config.ts` in each worker (default 2). A config that starts
+  a process, opens a server or writes a file at import time does that in every
+  worker. Move such work into a rule's `project.run`, which runs once, in the main
+  thread, beside the scan. `--workers 0` (or `GESETZ_WORKERS=0`) turns the threads
+  off.
+- **Every cached result is keyed by the config's code.** The CLI hashes the config
+  file and every project module it imports, the lockfile and gesetz's version
+  (`ResolvedConfig.codeFingerprint`). Editing any rule or helper re-checks
+  everything once. If you ran with `--full` only because an edited helper was not
+  noticed, you can drop it. A rule that reads files other than its own at import
+  or check time (a manifest, a generated file) should still set `Rule.fingerprint`
+  to a hash of what it read.
+- **The first run after the upgrade is cold**: the cache key version changed.
+- **`--files` reaches the tools.** oxlint, oxfmt, ESLint, Prettier and PHPStan with a
+  directory pattern (`pattern: 'src'`, or the default `.`) used to be *skipped* by a
+  scoped run; they now run over the requested files they cover. A scoped run can
+  therefore report lint findings it did not report before — they were always there.
+
+### For adapter authors
+
+- `execTool` / `execToolResult` call `child_process.execFile` (asynchronous, no
+  output cap). In tests, mock `execFile` and use `fakeExecFile` from
+  `@gesetz/core`: it takes an implementation written the `execFileSync` way
+  (return stdout, or throw an error with `status`, `stdout`, `stderr`, `code`).
+
+  ```ts
+  // before
+  (childProcess.execFileSync as Mock).mockReturnValue(report);
+  // after
+  vi.mocked(childProcess.execFile).mockImplementation(fakeExecFile(() => report));
+  ```
+
+- `toolScope(requestedPaths, toolPatterns, location?)` matches the requested paths
+  against `toolWatchPatterns(toolPatterns)`. Pass `{ rootDir, cwd }` so the paths
+  come back relative to the tool's working directory, and `only` to narrow them to
+  the files your tool reads.
+- `sync`'s `compute` receives a third argument, `previous`: the stored value when
+  the content is unchanged but `accept` refused it.
+
+---
+
 ## v3.0 — Incremental cache engine (no netzwerk)
 
 ### One-line summary

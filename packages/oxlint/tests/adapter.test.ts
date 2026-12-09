@@ -9,6 +9,7 @@ import {
   FileFilterLive,
   SyntaxTreeStub,
   ImportResolverDefault,
+  fakeExecFile,
 } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
@@ -23,9 +24,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 // Realistic oxlint JSON output (v1.63+ format)
 const OXLINT_JSON = JSON.stringify({
@@ -57,7 +61,7 @@ describe('oxlint', () => {
   });
 
   it('parses diagnostics from the { diagnostics: [...] } JSON format', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => OXLINT_JSON);
+    execFileMock().mockImplementation(fakeExecFile(() => OXLINT_JSON));
 
     const rule = oxlint({ cwd: '/project', label: 'oxlint' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -73,9 +77,9 @@ describe('oxlint', () => {
   });
 
   it('returns no violations when oxlint finds nothing', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() =>
+    execFileMock().mockImplementation(fakeExecFile(() =>
       JSON.stringify({ diagnostics: [], number_of_files: 0 }),
-    );
+    ));
 
     const rule = oxlint({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -88,9 +92,9 @@ describe('oxlint', () => {
       stdout: OXLINT_JSON,
       status: 1,
     });
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
       throw execError;
-    });
+    }));
 
     const rule = oxlint({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -98,8 +102,8 @@ describe('oxlint', () => {
   });
 
   it('passes the config file when provided', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
     const rule = oxlint({ cwd: '/project', configFile: '.oxlintrc.json' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -108,13 +112,14 @@ describe('oxlint', () => {
       'oxlint',
       expect.arrayContaining(['--config', '.oxlintrc.json']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
   it('reports a violation when stdout is not valid JSON', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(
+    execFileMock().mockImplementation(fakeExecFile(
       () => 'not json at all',
-    );
+    ));
 
     const rule = oxlint({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -124,9 +129,9 @@ describe('oxlint', () => {
   });
 
   it('fails loudly when the tool cannot be spawned', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('spawn oxlint ENOENT'), { code: 'ENOENT' });
-    });
+    }));
 
     const rule = oxlint({ cwd: '/project' });
     await expect(Effect.runPromise(Effect.provide(rule.run, TestLayer))).rejects.toThrow(
@@ -135,8 +140,8 @@ describe('oxlint', () => {
   });
 
   it('resolves a relative cwd against the project root, not process.cwd()', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
     const rule = oxlint({ cwd: 'packages/api' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -145,12 +150,13 @@ describe('oxlint', () => {
       'oxlint',
       expect.any(Array),
       expect.objectContaining({ cwd: nodePath.join('/project', 'packages/api') }),
+      expect.any(Function),
     );
   });
 
   it('defaults cwd to the project root when unset', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
     await Effect.runPromise(Effect.provide(oxlint().run, TestLayer));
 
@@ -158,12 +164,13 @@ describe('oxlint', () => {
       'oxlint',
       expect.any(Array),
       expect.objectContaining({ cwd: '/project' }),
+      expect.any(Function),
     );
   });
 
   it('resolves the project rule cwd from ctx.rootDir', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
     const rule = oxlint({ cwd: 'packages/api' });
     await rule.project?.run({ rootDir: '/from-runner', changedFiles: [] });
@@ -172,13 +179,14 @@ describe('oxlint', () => {
       'oxlint',
       expect.any(Array),
       expect.objectContaining({ cwd: nodePath.join('/from-runner', 'packages/api') }),
+      expect.any(Function),
     );
   });
 
   describe('FileFilter integration', () => {
     it('passes FileFilter patterns to oxlint when --files is active', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
       const rule = oxlint({ cwd: '/project' });
       await Effect.runPromise(
@@ -198,12 +206,13 @@ describe('oxlint', () => {
         'oxlint',
         expect.arrayContaining(['src/app/**', 'src/lib/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('uses adapter pattern when FileFilter is null', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
       const rule = oxlint({ cwd: '/project', pattern: 'src/custom/**' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -212,22 +221,23 @@ describe('oxlint', () => {
         'oxlint',
         expect.arrayContaining(['src/custom/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('defaults to ["."] when no pattern and no FileFilter', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
       const rule = oxlint({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
 
-      expect(spy).toHaveBeenCalledWith('oxlint', expect.arrayContaining(['.']), expect.any(Object));
+      expect(spy).toHaveBeenCalledWith('oxlint', expect.arrayContaining(['.']), expect.any(Object), expect.any(Function));
     });
 
     it('FileFilter patterns override adapter pattern', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => JSON.stringify({ diagnostics: [] }));
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
 
       const rule = oxlint({ cwd: '/project', pattern: 'src/everything/**' });
       await Effect.runPromise(
@@ -247,6 +257,7 @@ describe('oxlint', () => {
         'oxlint',
         expect.arrayContaining(['src/subset/**']),
         expect.any(Object),
+        expect.any(Function),
       );
       // Should NOT contain the adapter pattern
       const callArgs = spy.mock.calls[spy.mock.calls.length - 1]?.[1] as string[];
@@ -255,12 +266,12 @@ describe('oxlint', () => {
   });
 
   describe('project runs honour a --files request', () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
+    const spy = execFileMock();
     const argsOf = (): string[] =>
-      (childProcess.execFileSync as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1] as string[];
+      execFileMock().mock.calls.at(-1)?.[1] as string[];
 
     it('runs over its own patterns when nothing was requested', async () => {
-      spy.mockImplementation(() => '[]');
+      spy.mockImplementation(fakeExecFile(() => '[]'));
       const rule = oxlint({ pattern: 'src/**/*.ts', cwd: '/project', bin: 'oxlint' });
       await rule.project!.run({
         rootDir: '/project',
@@ -271,7 +282,7 @@ describe('oxlint', () => {
     });
 
     it('runs over the requested files when there is one', async () => {
-      spy.mockImplementation(() => '[]');
+      spy.mockImplementation(fakeExecFile(() => '[]'));
       const rule = oxlint({ pattern: 'src/**/*.ts', cwd: '/project', bin: 'oxlint' });
       await rule.project!.run({
         rootDir: '/project',
@@ -282,7 +293,7 @@ describe('oxlint', () => {
     });
 
     it('does not call the tool at all when the request matches none of its files', async () => {
-      spy.mockImplementation(() => '[]');
+      spy.mockImplementation(fakeExecFile(() => '[]'));
       const rule = oxlint({ pattern: 'src/**/*.ts', cwd: '/project', bin: 'oxlint' });
       await rule.project!.run({
         rootDir: '/project',
@@ -291,8 +302,70 @@ describe('oxlint', () => {
       });
       // Handing the tool an empty list would make it scan nothing and report
       // success, so the adapter must skip it instead.
-      expect(childProcess.execFileSync).not.toHaveBeenCalled();
+      expect(childProcess.execFile).not.toHaveBeenCalled();
     });
+
+    it('hands oxlint only the requested files it lints, inside its pattern', async () => {
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
+      const rule = oxlint({ pattern: ['packages'], cwd: '/project', bin: 'oxlint' });
+      await rule.project!.run({
+        rootDir: '/project',
+        changedFiles: [],
+        requestedPaths: ['packages/a/x.ts', 'packages/a/readme.md', 'other/y.ts'],
+      });
+      expect(childProcess.execFile).toHaveBeenCalledTimes(1);
+      expect(argsOf()).toEqual(['--format=json', 'packages/a/x.ts']);
+    });
+
+    it('hands oxlint the requested paths relative to its cwd', async () => {
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
+      const rule = oxlint({ cwd: 'web', bin: 'oxlint' });
+      await rule.project!.run({
+        rootDir: '/project',
+        changedFiles: [],
+        requestedPaths: ['web/src/a.ts', 'api/b.ts'],
+      });
+      expect(argsOf()).toEqual(['--format=json', 'src/a.ts']);
+    });
+
+    it('skips the tool when nothing lintable was requested', async () => {
+      spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));
+      const rule = oxlint({ pattern: ['packages'], cwd: '/project', bin: 'oxlint' });
+      const violations = await rule.project!.run({
+        rootDir: '/project',
+        changedFiles: [],
+        requestedPaths: ['packages/a/readme.md', 'other/y.ts'],
+      });
+      expect(violations).toEqual([]);
+      expect(childProcess.execFile).not.toHaveBeenCalled();
+    });
+  });
+
+  it('reads a report printed after a notice line as the report', async () => {
+    // With no lintable file among its paths, oxlint prints a notice before the JSON.
+    execFileMock().mockImplementation(
+      fakeExecFile(() => 'No files found to lint. Please check your paths and ignore patterns.\n{"diagnostics":[]}'),
+    );
+    const rule = oxlint({ cwd: '/project' });
+    const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
+    expect(violations).toEqual([]);
+  });
+
+  it('reads diagnostics printed after a notice line', async () => {
+    execFileMock().mockImplementation(fakeExecFile(() => `Some notice\n${OXLINT_JSON}`));
+    const rule = oxlint({ cwd: '/project' });
+    const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
+    expect(violations).toHaveLength(2);
+  });
+
+  it('keys its project cache by the oxlint config and the tsconfigs', () => {
+    for (const rule of [oxlint(), oxlint({ pattern: ['packages'] })]) {
+      const patterns = rule.project?.patterns ?? [];
+      expect(patterns).toEqual(
+        expect.arrayContaining(['**/.oxlintrc*', '**/oxlint.config.*', '**/tsconfig*.json']),
+      );
+    }
+    expect(oxlint({ pattern: ['packages'] }).project?.patterns).toContain('packages/**/*');
   });
 });
 

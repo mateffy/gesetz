@@ -54,30 +54,23 @@ export function resolveToolBin(
 
 // ─── execTool ─────────────────────────────────────────────────────────────────
 
-/** Extract stdout from a child-process exec error in a type-safe way. */
-/** A captured stream from an `execFileSync` error, or an empty string. */
-function getExecStream(e: unknown, field: 'stdout' | 'stderr'): string {
-  if (e instanceof Error && field in e) {
-    const value = (e as unknown as Record<string, unknown>)[field];
-    if (typeof value === 'string') return value;
-    if (Buffer.isBuffer(value)) return value.toString();
-  }
-  return '';
-}
-
 /**
- * The exit status, or null when the process was killed by a signal.
- *
- * This is the difference between "the tool ran and found nothing" and "the tool did
- * not run". Without it both look like empty output, and an adapter that cannot tell
- * them apart reports a crashed tool as a clean project.
+ * `execFile`'s error, in `execFileSync`'s shape: the exit status is a numeric
+ * `code` there and `status` here, and a spawn failure keeps its string `code`.
  */
-function getExecStatus(e: unknown): number | null {
-  if (e instanceof Error && 'status' in e) {
-    const status = (e as { status?: unknown }).status;
-    if (typeof status === 'number') return status;
-  }
-  return null;
+function asExecFailure(error: Error & { code?: unknown; signal?: unknown }): {
+  code?: unknown;
+  signal?: unknown;
+  status?: unknown;
+  message: string;
+} {
+  const status = typeof error.code === 'number' ? error.code : null;
+  return {
+    message: error.message,
+    code: typeof error.code === 'string' ? error.code : undefined,
+    signal: error.signal ?? undefined,
+    status,
+  };
 }
 
 /** Error codes that mean the process could not be started at all. */
@@ -108,11 +101,13 @@ function describeExecFailure(cause: unknown, bin: string): string {
   const code = (cause as { code?: unknown } | null)?.code;
   if (code === 'ENOENT') return `command not found: ${bin}`;
   if (code === 'EACCES') return `not executable: ${bin}`;
-  return cause instanceof Error ? cause.message : String(cause);
+  if (cause instanceof Error) return cause.message;
+  const message = (cause as { message?: unknown } | null)?.message;
+  return typeof message === 'string' ? message : String(cause);
 }
 
 /**
- * Runs an external tool via `childProcess.execFileSync` and returns its stdout.
+ * Runs an external tool via `childProcess.execFile` and returns its stdout.
  *
  * Many tools (oxlint, prettier, vitest, …) exit non-zero when they find
  * violations but still write the report to stdout, and some (phpunit,
@@ -153,30 +148,39 @@ export function execToolResult(
   cwd: string,
   toolName: string,
 ): Effect.Effect<ToolRun, never> {
-  return Effect.sync(() => {
-    try {
-      const stdout = childProcess
-        .execFileSync(bin, args, {
-          cwd,
-          encoding: 'utf-8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-        .toString();
-      return { stdout, stderr: '', status: 0 };
-    } catch (e: unknown) {
-      if (isSpawnFailure(e)) {
-        throw new Error(
-          `[gesetz] ${toolName} could not run (${describeExecFailure(e, bin)}). ` +
-            'Fix the tool so it can run, or remove its rule from gesetz.config.ts.',
+  return Effect.promise(
+    () =>
+      new Promise<ToolRun>((resolve, reject) => {
+        // Asynchronous, so a tool runs beside the rest of the check instead of
+        // stopping it: a linter's minute is spent while gesetz reads the files.
+        // No output cap: a linter's JSON report over a large project is many
+        // megabytes, and a cap kills the tool and reads as a failure.
+        childProcess.execFile(
+          bin,
+          args,
+          { cwd, encoding: 'utf-8', maxBuffer: Number.POSITIVE_INFINITY },
+          (error, stdout, stderr) => {
+            const out = typeof stdout === 'string' ? stdout : String(stdout ?? '');
+            const err = typeof stderr === 'string' ? stderr : String(stderr ?? '');
+            if (error === null) {
+              resolve({ stdout: out, stderr: err, status: 0 });
+              return;
+            }
+            const failure = asExecFailure(error);
+            if (isSpawnFailure(failure)) {
+              reject(
+                new Error(
+                  `[gesetz] ${toolName} could not run (${describeExecFailure(failure, bin)}). ` +
+                    'Fix the tool so it can run, or remove its rule from gesetz.config.ts.',
+                ),
+              );
+              return;
+            }
+            resolve({ stdout: out, stderr: err, status: typeof failure.status === "number" ? failure.status : null });
+          },
         );
-      }
-      return {
-        stdout: getExecStream(e, 'stdout'),
-        stderr: getExecStream(e, 'stderr'),
-        status: getExecStatus(e),
-      };
-    }
-  });
+      }),
+  );
 }
 
 /**

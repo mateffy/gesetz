@@ -1,5 +1,5 @@
 import { Effect, Runtime } from 'effect';
-import micromatch from 'micromatch';
+import { isMatch } from '../engine/matcher';
 import { FileSystem, ProjectRoot, FileFilter } from '../services/fs';
 import type { Check, CheckServices, File, Rule, RuleCategory, RuleGuidance, Violation } from '../engine/rule';
 import { SyntaxTree } from '../services/syntax-tree';
@@ -165,14 +165,14 @@ function buildRule(state: SelectorState, checks: Check[]): Rule {
         .filter((f) =>
           state.exclusions.length === 0
             ? true
-            : !micromatch.isMatch(f.path, state.exclusions),
+            : !isMatch(f.path, state.exclusions),
         )
         .filter((f) => state.predicates.every((pred) => pred(f)))
         .filter((f) => {
           // When we used --files patterns for globbing, also filter by the
           // rule's own select() patterns to exclude non-matching files.
           if (globPatterns !== state.patterns) {
-            return micromatch.isMatch(f.path, state.patterns);
+            return isMatch(f.path, state.patterns);
           }
           return true;
         });

@@ -9,9 +9,9 @@
  * `--rule <id>` is the explicit accept for the day a new rule lands: it
  * re-baselines exactly the named rules and leaves every other entry untouched.
  */
-import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import { Command, Options } from '@effect/cli';
+import { gesetzVersion } from './version';
 import { Console, Effect, Option } from 'effect';
 import {
   BASELINE_FILE_NAME,
@@ -29,21 +29,6 @@ import { loadConfig } from './load-config';
 
 /** Most refusals printed before the list is summarised. */
 const REFUSAL_PRINT_CAP = 25;
-
-/** Version of the running CLI, for the baseline header. Informational. */
-function gesetzVersion(): string {
-  try {
-    const text = nodeFs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8');
-    const parsed: unknown = JSON.parse(text) as unknown;
-    if (typeof parsed === 'object' && parsed !== null && 'version' in parsed) {
-      const version = (parsed as { version: unknown }).version;
-      if (typeof version === 'string') return version;
-    }
-    return 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
 
 /** Loads the baseline file, turning any read failure into a tagged error. */
 export function loadBaseline(root: string): Effect.Effect<BaselineFile | null, BaselineFileError> {

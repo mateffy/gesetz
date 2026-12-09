@@ -14,7 +14,7 @@
  */
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
-import micromatch from 'micromatch';
+import { isMatch } from '../engine/matcher';
 import type { CheckServices, File } from '../engine/rule';
 import type {
   ParsedCall,
@@ -100,7 +100,7 @@ export function createCheckServices(input: CreateCheckServicesInput): CheckServi
       async glob(pattern: string | string[]): Promise<File[]> {
         const patterns = Array.isArray(pattern) ? pattern : [pattern];
         return allPaths
-          .filter((path) => micromatch.isMatch(path, patterns, { dot: true }))
+          .filter((path) => isMatch(path, patterns, { dot: true }))
           .map((path) => fileFor(path));
       },
 

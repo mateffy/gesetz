@@ -5,7 +5,7 @@
  * project's file-size budget, and because these are pure functions over rule
  * results — they need no cache, no filesystem, and no Effect.
  */
-import micromatch from 'micromatch';
+import { isMatch } from './matcher';
 import type { Exemption, Violation } from './rule';
 import type { ResolvedConfig } from './config';
 
@@ -165,10 +165,10 @@ export function applyExemptionsWithCounts(
         return false; // Expired exemption — does not suppress
       }
       const rulePattern = exemption.rule ?? '*';
-      if (!micromatch.isMatch(ruleId, rulePattern)) {
+      if (!isMatch(ruleId, rulePattern)) {
         return false;
       }
-      return micromatch.isMatch(violation.path, exemption.path);
+      return isMatch(violation.path, exemption.path);
     });
     if (match === undefined) {
       kept.push(violation);

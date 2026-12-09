@@ -1,7 +1,7 @@
 import * as childProcess from 'node:child_process';
 import * as nodePath from 'node:path';
 import fastGlob from 'fast-glob';
-import micromatch from 'micromatch';
+import { isMatch } from './matcher';
 import type { FileRef } from '../cache/types';
 import type { ResolvedConfig } from './config';
 
@@ -71,7 +71,7 @@ export async function listProjectFiles(projectRoot: string): Promise<readonly st
   const listed = listGitFiles(projectRoot);
   const all = listed ?? (await walkProjectFiles(projectRoot));
   return all
-    .filter((path) => !micromatch.isMatch(path, ALWAYS_IGNORED, { dot: true }))
+    .filter((path) => !isMatch(path, ALWAYS_IGNORED, { dot: true }))
     .sort();
 }
 
@@ -106,7 +106,7 @@ export function candidateFileRefs(
   const patterns = rulePatterns(config);
   if (patterns.length === 0) return [];
   return all
-    .filter((path) => micromatch.isMatch(path, patterns, { dot: true }))
+    .filter((path) => isMatch(path, patterns, { dot: true }))
     .map((path) => ({
       path,
       absolutePath: nodePath.resolve(config.projectRoot, path),

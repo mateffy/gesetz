@@ -13,14 +13,18 @@ import {
   resolveToolCwd,
   resolveToolBin,
 } from '../../src/engine/exec';
+import { fakeExecFile } from '../../src/test-helpers';
 
 vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 vi.mock('node:fs', async () => {
   const actual = await vi.importActual('node:fs');
@@ -38,10 +42,10 @@ describe('execToolResult: output and how the run ended', () => {
     vi.clearAllMocks();
   });
 
-  const spy = () => childProcess.execFileSync as ReturnType<typeof vi.fn>;
+  const spy = execFileMock;
 
   it('reports status 0 for a clean run', async () => {
-    spy().mockReturnValue('all good');
+    spy().mockImplementation(fakeExecFile(() => 'all good'));
     const run = await Effect.runPromise(execToolResult('cmd', [], '/cwd', 'tool'));
     expect(run).toEqual({ stdout: 'all good', stderr: '', status: 0 });
   });
@@ -49,9 +53,9 @@ describe('execToolResult: output and how the run ended', () => {
   it('separates "found nothing" from "did not run"', async () => {
     // Both end as empty output. The status is the only thing that tells them apart,
     // and an adapter without it reports a crashed tool as a clean project.
-    spy().mockImplementation(() => {
+    spy().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('exit 2'), { stdout: '', stderr: 'error TS5058: bad', status: 2 });
-    });
+    }));
     const run = await Effect.runPromise(execToolResult('cmd', [], '/cwd', 'tsc'));
     expect(run.status).toBe(2);
     expect(run.stdout).toBe('');
@@ -59,21 +63,21 @@ describe('execToolResult: output and how the run ended', () => {
   });
 
   it('keeps a tool that exits non-zero because it found something', async () => {
-    spy().mockImplementation(() => {
+    spy().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('exit 1'), {
         stdout: 'src/a.ts(1,1): error TS1000: boom',
         status: 1,
       });
-    });
+    }));
     const run = await Effect.runPromise(execToolResult('cmd', [], '/cwd', 'tsc'));
     expect(run.status).toBe(1);
     expect(run.stdout).toContain('TS1000');
   });
 
   it('still throws when the tool could not be started', async () => {
-    spy().mockImplementation(() => {
+    spy().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('spawn missing ENOENT'), { code: 'ENOENT' });
-    });
+    }));
     await expect(
       Effect.runPromise(execToolResult('missing', [], '/cwd', 'tsc')),
     ).rejects.toThrow(/tsc could not run/);
@@ -84,15 +88,69 @@ describe('execToolResult: output and how the run ended', () => {
     // type checker that is a truncated list of errors, and for a linter that found
     // nothing before it died it is a clean bill of health. Failing the rule is the
     // only honest answer.
-    spy().mockImplementation(() => {
+    spy().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('killed'), {
         stdout: 'partial',
         status: null,
         signal: 'SIGKILL',
       });
-    });
+    }));
     await expect(Effect.runPromise(execToolResult('cmd', [], '/cwd', 'tool'))).rejects.toThrow(
       /tool could not run/,
+    );
+  });
+});
+
+describe('execToolResult: execFile errors as execFile gives them', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  /** An `execFile` that fails with `error`, the way Node calls back (no `status` field). */
+  const failingWith =
+    (error: Error, stdout = '', stderr = '') =>
+    (
+      _bin: string,
+      _args: readonly string[],
+      _options: unknown,
+      callback: (error: Error | null, stdout: string, stderr: string) => void,
+    ): void => {
+      queueMicrotask(() => callback(error, stdout, stderr));
+    };
+
+  it('reads a numeric `code` as the exit status', async () => {
+    // Node's execFile reports an exit status as a numeric `code`; there is no
+    // `status`. Read as a spawn failure, every tool that found something would fail.
+    execFileMock().mockImplementation(
+      failingWith(Object.assign(new Error('Command failed'), { code: 3 }), 'report', 'warn'),
+    );
+    const run = await Effect.runPromise(execToolResult('cmd', [], '/cwd', 'tool'));
+    expect(run).toEqual({ stdout: 'report', stderr: 'warn', status: 3 });
+  });
+
+  it('keeps the message of a failure that has no exit status and no spawn code', async () => {
+    execFileMock().mockImplementation(failingWith(new Error('killed by signal')));
+    await expect(Effect.runPromise(execToolResult('cmd', [], '/cwd', 'vitest'))).rejects.toThrow(
+      'vitest could not run (killed by signal)',
+    );
+  });
+
+  it('names a missing binary from a string `code`', async () => {
+    execFileMock().mockImplementation(
+      failingWith(Object.assign(new Error('spawn nope ENOENT'), { code: 'ENOENT' })),
+    );
+    await expect(Effect.runPromise(execToolResult('nope', [], '/cwd', 'oxlint'))).rejects.toThrow(
+      'oxlint could not run (command not found: nope)',
+    );
+  });
+
+  it('fails a process killed by a signal even with output', async () => {
+    execFileMock().mockImplementation(
+      failingWith(Object.assign(new Error('killed'), { code: null, signal: 'SIGTERM' }), 'partial'),
+    );
+    await expect(Effect.runPromise(execToolResult('cmd', [], '/cwd', 'tool'))).rejects.toThrow(
+      /tool could not run \(killed\)/,
     );
   });
 });
@@ -104,8 +162,8 @@ describe('execTool', () => {
   });
 
   it('returns stdout on success', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockReturnValue('success output');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => 'success output'));
 
     const result = await Effect.runPromise(execTool('cmd', ['arg'], '/cwd', 'tool'));
     expect(result).toBe('success output');
@@ -113,28 +171,29 @@ describe('execTool', () => {
       'cmd',
       ['arg'],
       expect.objectContaining({ cwd: '/cwd', encoding: 'utf-8' }),
+      expect.any(Function),
     );
   });
 
   it('returns stdout from error when tool exits non-zero with stdout', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
+    const spy = execFileMock();
     const execError = Object.assign(new Error('exit 1'), {
       stdout: 'violation output',
       status: 1,
     });
-    spy.mockImplementation(() => {
+    spy.mockImplementation(fakeExecFile(() => {
       throw execError;
-    });
+    }));
 
     const result = await Effect.runPromise(execTool('cmd', ['arg'], '/cwd', 'tool'));
     expect(result).toBe('violation output');
   });
 
   it('throws when the tool produced no output at all', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => {
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('spawn missing ENOENT'), { code: 'ENOENT' });
-    });
+    }));
 
     await expect(
       Effect.runPromise(execTool('missing', [], '/cwd', 'oxlint')),
@@ -142,10 +201,10 @@ describe('execTool', () => {
   });
 
   it('reports the tool name and reason for a non-spawn failure', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => {
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => {
       throw new Error('killed by signal');
-    });
+    }));
 
     await expect(Effect.runPromise(execTool('cmd', [], '/cwd', 'vitest'))).rejects.toThrow(
       /vitest could not run \(killed by signal\)/,
@@ -153,17 +212,17 @@ describe('execTool', () => {
   });
 
   it('returns empty string for a non-zero exit with no stdout', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('exited 1'), { status: 1, stdout: '' });
-    });
+    }));
 
     const result = await Effect.runPromise(execTool('cmd', [], '/cwd', 'phpunit'));
     expect(result).toBe('');
   });
 
   it('handles Buffer stdout', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockReturnValue(Buffer.from('buffer output'));
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => Buffer.from('buffer output')));
 
     const result = await Effect.runPromise(execTool('cmd', [], '/cwd', 'tool'));
     expect(result).toBe('buffer output');

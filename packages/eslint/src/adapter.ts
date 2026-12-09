@@ -160,7 +160,10 @@ export function eslint(opts: EslintOptions = {}): Rule {
       run: (ctx) => {
         // A `--files` request narrows what the tool looks at; without one it runs
         // over its own patterns, which is what its cached result is keyed by.
-        const scope = toolScope(ctx.requestedPaths, defaultPatterns);
+        const scope = toolScope(ctx.requestedPaths, defaultPatterns, {
+          rootDir: ctx.rootDir,
+          cwd: resolveToolCwd(opts.cwd, ctx.rootDir),
+        });
         if (scope === null) return Promise.resolve([]);
         return executeEslint(opts, id, resolveToolCwd(opts.cwd, ctx.rootDir), scope);
       },

@@ -57,7 +57,10 @@ async function executeOxlint(
 
   let output: OxlintJsonOutput;
   try {
-    output = JSON.parse(stdout) as OxlintJsonOutput;
+    // With no lintable file among its paths, oxlint prints a notice line before the
+    // JSON report on stdout. The report is the part from its first brace.
+    const report = stdout.indexOf('{');
+    output = JSON.parse(report === -1 ? stdout : stdout.slice(report)) as OxlintJsonOutput;
   } catch (cause) {
     // Nothing was linted. Returning no violations here would read as "clean",
     // which is the one thing a gate must never do.
@@ -97,6 +100,12 @@ async function executeOxlint(
     };
   });
 }
+
+/** The files oxlint lints. */
+const LINTABLE = '**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,vue,svelte,astro}';
+
+/** Files whose change changes oxlint's answer without touching a linted file. */
+const CONFIG_FILES = ['**/.oxlintrc*', '**/oxlint.config.*', '**/tsconfig*.json'];
 
 export function oxlint(opts: OxlintOptions = {}): Rule {
   const id = opts.id ?? 'oxlint';
@@ -151,15 +160,24 @@ export function oxlint(opts: OxlintOptions = {}): Rule {
       // The engine matches these against file paths, so a directory has to become a
       // glob: a raw `immoui/src/` matches nothing, and a rule that covers nothing
       // cannot be cached at all.
-      patterns: opts.pattern !== undefined
-        ? toolWatchPatterns(defaultPatterns)
-        : ['**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}', '.oxlintrc*', 'oxlint.config.*'],
+      //
+      // The configuration and the tsconfigs (type-aware rules read them) are in the
+      // key too, so editing them re-runs the linter.
+      patterns: [
+        ...(opts.pattern !== undefined ? toolWatchPatterns(defaultPatterns) : [LINTABLE]),
+        ...CONFIG_FILES,
+      ],
       run: (ctx) => {
-        // A `--files` request narrows what the tool looks at; without one it runs
-        // over its own patterns, which is what its cached result is keyed by.
-        const scope = toolScope(ctx.requestedPaths, defaultPatterns);
-        if (scope === null) return Promise.resolve([]);
         const { bin, cwd } = locate(ctx.rootDir);
+        // A `--files` request narrows what the tool looks at to the requested files it
+        // lints; without one it runs over its own patterns, which is what its cached
+        // result is keyed by.
+        const scope = toolScope(ctx.requestedPaths, defaultPatterns, {
+          rootDir: ctx.rootDir,
+          cwd,
+          only: [LINTABLE],
+        });
+        if (scope === null) return Promise.resolve([]);
         return executeOxlint(opts, id, bin, cwd, scope);
       },
     },

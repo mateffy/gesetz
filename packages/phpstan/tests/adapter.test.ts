@@ -8,6 +8,7 @@ import {
   FileFilterLive,
   SyntaxTreeStub,
   ImportResolverDefault,
+  fakeExecFile,
 } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
@@ -22,9 +23,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 const PHPSTAN_JSON = JSON.stringify({
   totals: { errors: 0, file_errors: 2 },
@@ -60,7 +64,7 @@ describe('phpstan adapter', () => {
   });
 
   it('parses file-specific errors from JSON output', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => PHPSTAN_JSON);
+    execFileMock().mockImplementation(fakeExecFile(() => PHPSTAN_JSON));
 
     const rule = phpstan({ cwd: '/project', label: 'PHPStan' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -82,7 +86,7 @@ describe('phpstan adapter', () => {
       files: {},
       errors: ['Out of memory'],
     });
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => json);
+    execFileMock().mockImplementation(fakeExecFile(() => json));
 
     const rule = phpstan({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -93,9 +97,9 @@ describe('phpstan adapter', () => {
   });
 
   it('returns empty array for valid JSON with no errors', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() =>
+    execFileMock().mockImplementation(fakeExecFile(() =>
       JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-    );
+    ));
 
     const rule = phpstan({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -103,7 +107,7 @@ describe('phpstan adapter', () => {
   });
 
   it('reports a violation when phpstan output is not valid JSON', async () => {
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => 'not json');
+    execFileMock().mockImplementation(fakeExecFile(() => 'not json'));
 
     const rule = phpstan({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -113,10 +117,10 @@ describe('phpstan adapter', () => {
   });
 
   it('passes config file and memory limit', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() =>
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() =>
       JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-    );
+    ));
 
     const rule = phpstan({ cwd: '/project', configFile: 'phpstan.neon', memoryLimit: '1G' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -132,14 +136,15 @@ describe('phpstan adapter', () => {
         '--configuration=phpstan.neon',
       ]),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
   it('passes pattern as positional args', async () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() =>
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() =>
       JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-    );
+    ));
 
     const rule = phpstan({ cwd: '/project', pattern: ['src', 'app'] });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -148,16 +153,17 @@ describe('phpstan adapter', () => {
       expect.any(String),
       expect.arrayContaining(['src', 'app']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
   describe('project runs honour a --files request', () => {
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
+    const spy = execFileMock();
     const argsOf = (): string[] =>
-      (childProcess.execFileSync as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1] as string[];
+      execFileMock().mock.calls.at(-1)?.[1] as string[];
 
     it('runs over its own patterns when nothing was requested', async () => {
-      spy.mockImplementation(() => '{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}');
+      spy.mockImplementation(fakeExecFile(() => '{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}'));
       const rule = phpstan({ pattern: 'src/**/*.php', cwd: '/project', bin: 'phpstan' });
       await rule.project!.run({
         rootDir: '/project',
@@ -168,7 +174,7 @@ describe('phpstan adapter', () => {
     });
 
     it('runs over the requested files when there is one', async () => {
-      spy.mockImplementation(() => '{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}');
+      spy.mockImplementation(fakeExecFile(() => '{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}'));
       const rule = phpstan({ pattern: 'src/**/*.php', cwd: '/project', bin: 'phpstan' });
       await rule.project!.run({
         rootDir: '/project',
@@ -180,7 +186,7 @@ describe('phpstan adapter', () => {
     });
 
     it('does not call the tool at all when the request matches none of its files', async () => {
-      spy.mockImplementation(() => '{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}');
+      spy.mockImplementation(fakeExecFile(() => '{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}'));
       const rule = phpstan({ pattern: 'src/**/*.php', cwd: '/project', bin: 'phpstan' });
       await rule.project!.run({
         rootDir: '/project',
@@ -189,16 +195,16 @@ describe('phpstan adapter', () => {
       });
       // Handing the tool an empty list would make it scan nothing and report
       // success, so the adapter must skip it instead.
-      expect(childProcess.execFileSync).not.toHaveBeenCalled();
+      expect(childProcess.execFile).not.toHaveBeenCalled();
     });
   });
 
   describe('FileFilter integration', () => {
     it('passes FileFilter patterns to phpstan when --files is active', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() =>
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() =>
         JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-      );
+      ));
 
       const rule = phpstan({ cwd: '/project' });
       await Effect.runPromise(
@@ -218,14 +224,15 @@ describe('phpstan adapter', () => {
         expect.any(String),
         expect.arrayContaining(['src/app/**', 'src/lib/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('uses adapter pattern when FileFilter is null', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() =>
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() =>
         JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-      );
+      ));
 
       const rule = phpstan({ cwd: '/project', pattern: 'src/custom' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -234,14 +241,15 @@ describe('phpstan adapter', () => {
         expect.any(String),
         expect.arrayContaining(['src/custom']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
     it('runs configured paths when no pattern and no FileFilter', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() =>
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() =>
         JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-      );
+      ));
 
       const rule = phpstan({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -254,10 +262,10 @@ describe('phpstan adapter', () => {
     });
 
     it('FileFilter patterns override adapter pattern', async () => {
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() =>
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() =>
         JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] }),
-      );
+      ));
 
       const rule = phpstan({ cwd: '/project', pattern: 'src/everything' });
       await Effect.runPromise(

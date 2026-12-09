@@ -5,7 +5,7 @@ import * as nodeOs from 'node:os';
 import * as nodePath from 'node:path';
 import { Effect, Layer } from 'effect';
 import { phpunit } from '../src/adapter';
-import { MemoryFileSystem, ProjectRootLive, FileFilterLive, SyntaxTreeStub, ImportResolverDefault } from '@gesetz/core';
+import { MemoryFileSystem, ProjectRootLive, FileFilterLive, SyntaxTreeStub, ImportResolverDefault, fakeExecFile } from '@gesetz/core';
 
 const TestLayer = Layer.mergeAll(
   MemoryFileSystem({}),
@@ -19,9 +19,12 @@ vi.mock('node:child_process', async () => {
   const actual = await vi.importActual('node:child_process');
   return {
     ...actual,
-    execFileSync: vi.fn(),
+    execFile: vi.fn(),
   };
 });
+
+/** The mocked `execFile`, typed as a plain mock: its overloads do not take `fakeExecFile`'s shape. */
+const execFileMock = () => childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
 vi.mock('node:fs', async () => {
   const actual = await vi.importActual('node:fs');
@@ -54,9 +57,9 @@ describe('phpunit', () => {
     const tmpFile = nodePath.join(nodeOs.tmpdir(), 'gesetz-phpunit-test-junit.xml');
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(nodePath.dirname(tmpFile));
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(PHPUNIT_JUNIT);
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('phpunit exited 1'), { status: 1, stdout: '' });
-    });
+    }));
 
     const rule = phpunit({ cwd: '/project', label: 'PHPUnit' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -74,8 +77,8 @@ describe('phpunit', () => {
     const tmpFile = nodePath.join(nodeOs.tmpdir(), 'gesetz-phpunit-test-junit2.xml');
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(nodePath.dirname(tmpFile));
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('');
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => '');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => ''));
 
     const rule = phpunit({ cwd: '/project', configFile: 'phpunit.xml' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -84,6 +87,7 @@ describe('phpunit', () => {
       'vendor/bin/phpunit',
       expect.arrayContaining(['--configuration', 'phpunit.xml']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
@@ -91,9 +95,9 @@ describe('phpunit', () => {
     const tmpFile = nodePath.join(nodeOs.tmpdir(), 'gesetz-phpunit-test-junit3.xml');
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(nodePath.dirname(tmpFile));
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('');
-    (childProcess.execFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
       throw Object.assign(new Error('exit 1'), { status: 1, stdout: '' });
-    });
+    }));
 
     const rule = phpunit({ cwd: '/project' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -104,8 +108,8 @@ describe('phpunit', () => {
     const tmpFile = nodePath.join(nodeOs.tmpdir(), 'gesetz-phpunit-test-junit4.xml');
     (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(nodePath.dirname(tmpFile));
     (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('');
-    const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-    spy.mockImplementation(() => '');
+    const spy = execFileMock();
+    spy.mockImplementation(fakeExecFile(() => ''));
 
     const rule = phpunit({ cwd: '/project', filter: 'testOnlyFeature' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -114,6 +118,7 @@ describe('phpunit', () => {
       'vendor/bin/phpunit',
       expect.arrayContaining(['--filter', 'testOnlyFeature']),
       expect.any(Object),
+      expect.any(Function),
     );
   });
 
@@ -124,8 +129,8 @@ describe('phpunit', () => {
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(
         '<?xml version="1.0"?><testsuites><testsuite tests="0" failures="0"/></testsuites>',
       );
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = phpunit({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run,
@@ -139,6 +144,7 @@ describe('phpunit', () => {
         'vendor/bin/phpunit',
         expect.arrayContaining(['tests/Unit/**']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
@@ -146,8 +152,8 @@ describe('phpunit', () => {
       const tmpDir = '/tmp/gesetz-phpunit-filefilter-2';
       (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('');
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = phpunit({ cwd: '/project', pattern: 'tests/Custom' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
@@ -156,6 +162,7 @@ describe('phpunit', () => {
         'vendor/bin/phpunit',
         expect.arrayContaining(['tests/Custom']),
         expect.any(Object),
+        expect.any(Function),
       );
     });
 
@@ -163,8 +170,8 @@ describe('phpunit', () => {
       const tmpDir = '/tmp/gesetz-phpunit-filefilter-3';
       (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('');
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = phpunit({ cwd: '/project', pattern: 'tests/Everything' });
       await Effect.runPromise(Effect.provide(rule.run,
@@ -183,8 +190,8 @@ describe('phpunit', () => {
       const tmpDir = '/tmp/gesetz-phpunit-filefilter-4';
       (nodeFs.mkdtempSync as ReturnType<typeof vi.fn>).mockReturnValue(tmpDir);
       (nodeFs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue('');
-      const spy = childProcess.execFileSync as ReturnType<typeof vi.fn>;
-      spy.mockImplementation(() => '');
+      const spy = execFileMock();
+      spy.mockImplementation(fakeExecFile(() => ''));
 
       const rule = phpunit({ cwd: '/project' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));

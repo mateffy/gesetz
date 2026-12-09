@@ -6,7 +6,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import * as childProcess from 'node:child_process';
-import micromatch from 'micromatch';
+import { isMatch } from './matcher';
 import { Effect } from 'effect';
 import type { CacheEntry, FileRef } from '../cache';
 import type { CheckServices, File, Violation, Rule, ProjectRuleOutcome } from './rule';
@@ -33,10 +33,10 @@ export function resolveChangedFiles(
 }
 
 export function matchesPerFile(path: string, perFile: NonNullable<Rule['perFile']>): boolean {
-  if (!micromatch.isMatch(path, [...perFile.patterns], { dot: true })) return false;
+  if (!isMatch(path, perFile.patterns, { dot: true })) return false;
   if (
     perFile.exclusions.length > 0 &&
-    micromatch.isMatch(path, [...perFile.exclusions], { dot: true })
+    isMatch(path, perFile.exclusions, { dot: true })
   ) {
     return false;
   }
