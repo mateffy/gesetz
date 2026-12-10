@@ -5,6 +5,15 @@ All notable changes to **Gesetz** and the `@gesetz/*` packages are documented he
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A broken oxlint passed.** `@gesetz/oxlint` read an empty stdout as a clean run, whatever
+  oxlint's exit status. oxlint that stops before it lints (a config it cannot read, a crash)
+  prints no report and exits non-zero: that is now a violation that says the status and the
+  first lines of stderr, never a pass.
+
 ## [3.0.0-rc.10] — 2026-12-09
 
 > The first published release since rc.8: 3.0.0-rc.9 was tagged but never published to

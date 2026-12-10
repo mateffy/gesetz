@@ -101,6 +101,44 @@ describe('oxlint', () => {
     expect(violations).toHaveLength(2);
   });
 
+  it('reports a violation when oxlint exits non-zero without a report (a broken config)', async () => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
+      throw Object.assign(new Error('Command failed'), {
+        status: 1,
+        stdout: '',
+        stderr: 'Failed to parse configuration\n  unknown field `rulez`\n',
+      });
+    }));
+
+    const rule = oxlint({ cwd: '/project', configFile: '.oxlintrc.json' });
+    const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.severity).toBe('error');
+    expect(violations[0]?.message).toBe(
+      'oxlint exited with status 1 without a JSON report, so nothing was checked: Failed to parse configuration unknown field `rulez`. Fix the tool or its config, then re-run.',
+    );
+  });
+
+  it('reports a violation without a report and without a word on stderr', async () => {
+    execFileMock().mockImplementation(fakeExecFile(() => {
+      throw Object.assign(new Error('Command failed'), { status: 2, stdout: '   ' });
+    }));
+
+    const rule = oxlint({ cwd: '/project' });
+    const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
+    expect(violations.map((violation) => violation.message)).toEqual([
+      'oxlint exited with status 2 without a JSON report, so nothing was checked. Fix the tool or its config, then re-run.',
+    ]);
+  });
+
+  it('returns no violations for an empty answer with a clean exit', async () => {
+    execFileMock().mockImplementation(fakeExecFile(() => ''));
+
+    const rule = oxlint({ cwd: '/project' });
+    const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
+    expect(violations).toEqual([]);
+  });
+
   it('passes the config file when provided', async () => {
     const spy = execFileMock();
     spy.mockImplementation(fakeExecFile(() => JSON.stringify({ diagnostics: [] })));

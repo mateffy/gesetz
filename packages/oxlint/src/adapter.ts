@@ -1,7 +1,7 @@
 import * as nodePath from 'node:path';
 import { Effect } from 'effect';
 import type { Rule, ToolReplacement, Violation } from '@gesetz/core';
-import { FileFilter, ProjectRoot, execTool, resolveToolBin, resolveToolCwd, toolScope, toolWatchPatterns } from '@gesetz/core';
+import { FileFilter, ProjectRoot, execToolResult, resolveToolBin, resolveToolCwd, toolScope, toolWatchPatterns } from '@gesetz/core';
 
 export interface OxlintOptions {
   pattern?: string | string[];
@@ -51,9 +51,24 @@ async function executeOxlint(
   const args = ['--format=json', ...patterns];
   if (opts.configFile) args.push('--config', opts.configFile);
 
-  const stdout = await Effect.runPromise(execTool(bin, args, cwd, 'oxlint'));
+  const { stdout, stderr, status } = await Effect.runPromise(execToolResult(bin, args, cwd, 'oxlint'));
 
-  if (!stdout.trim()) return [];
+  if (!stdout.trim()) {
+    if (status === 0) return [];
+    // oxlint stopped before it linted (a config it cannot read, a crash): no report on
+    // stdout, a non-zero exit. That is a failed check, never a clean one. (A process
+    // killed by a signal never gets here: `execToolResult` throws for it.)
+    const said = stderr.trim().split('\n').slice(0, 5).map((line) => line.trim()).join(' ');
+    return [
+      {
+        rule: id,
+        message: `oxlint exited with status ${String(status)} without a JSON report, so nothing was checked${said ? `: ${said}` : ''}. Fix the tool or its config, then re-run.`,
+        path: '.',
+        severity: 'error',
+        source: 'custom',
+      },
+    ];
+  }
 
   let output: OxlintJsonOutput;
   try {
