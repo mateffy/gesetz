@@ -30,12 +30,7 @@ export const listCommand = Command.make(
       );
 
       const config = yield* loadConfig(root).pipe(
-        Effect.catchTag('ConfigNotFoundError', (e) =>
-          Effect.gen(function* () {
-            yield* Console.error(e.message);
-            return yield* Effect.fail(e);
-          }),
-        ),
+        Effect.tapError((e) => Console.error(e.message)),
       );
 
       const entries = config.rules

@@ -58,12 +58,7 @@ export const checkCommand = Command.make('check', checkOptions, (opts) =>
       // to scan, so it must beat the config's own projectRoot.
       projectRootOverride: Option.isSome(opts.projectRoot),
     }).pipe(
-      Effect.catchTag('ConfigNotFoundError', (e) =>
-        Effect.gen(function* () {
-          yield* Console.error(e.message);
-          return yield* Effect.fail(e);
-        }),
-      ),
+      Effect.tapError((e) => Console.error(e.message)),
     );
 
     const ruleFilter = parseFileRequest(opts.rule);

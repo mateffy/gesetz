@@ -43,6 +43,17 @@ bun add -d gesetz
 bun add -d @gesetz/eslint @gesetz/vitest @gesetz/typescript
 ```
 
+**gesetz provides itself to your config.** A config's imports of `gesetz` and `@gesetz/core` resolve
+to the gesetz that loads it, and so does every adapter's own `@gesetz/core`: one core, the
+running one. So a project only needs the `@gesetz/*` adapters its config imports. When gesetz
+comes from elsewhere — a host that ships it (fabrik runs its own gesetz), a global install, or
+`npx gesetz` — a project installs no `gesetz` at all. A config that imports an adapter the project
+lacks fails with the package and the command that adds it, for the project's package manager:
+
+```
+gesetz.config.ts uses @gesetz/command, which isn't installed in this project: add it with bun add -D @gesetz/command
+```
+
 ### 2. Initialize a config
 
 ```bash

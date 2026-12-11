@@ -551,6 +551,11 @@ export const noDebug = select('src/**/*')
         <div>
           <h3 class="font-mono text-[15px] font-semibold text-[#D6DBDF]"><span class="text-[#4ADE80]">1.</span> install</h3>
           <pre class="mt-3 p-4 bg-[#0C0E11] border border-[#1A1E23] rounded-lg font-mono text-[13px] leading-relaxed text-[#D6DBDF] overflow-x-auto">bun add -d gesetz @gesetz/typescript @gesetz/vitest @gesetz/eslint</pre>
+          <p class="mt-3 max-w-2xl font-sans text-[15px] leading-[1.8] text-[#9AA3AB]">
+            Run by a host that ships gesetz, or installed globally? Then a project installs only the
+            <code class="font-mono text-[12.5px] text-[#D6DBDF]">@gesetz/*</code> adapters its config imports: the running
+            gesetz provides <code class="font-mono text-[12.5px] text-[#D6DBDF]">gesetz</code> itself.
+          </p>
         </div>
 
         <div>

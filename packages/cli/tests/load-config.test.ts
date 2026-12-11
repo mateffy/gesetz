@@ -3,7 +3,15 @@ import { tmpdir } from 'node:os';
 import * as nodePath from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
-import { codeFingerprintOf, loadConfig } from '../src/load-config';
+import {
+  ConfigModuleMissingError,
+  ConfigNotFoundError,
+  PROVIDED_PACKAGES,
+  codeFingerprintOf,
+  loadConfig,
+  missingModuleOf,
+  providedModules,
+} from '../src/load-config';
 
 /**
  * Config fixtures live inside this package so `@gesetz/core` resolves from
@@ -164,8 +172,7 @@ describe('loadConfig sets codeFingerprint', () => {
       ].join('\n'),
     );
 
-    const load = () =>
-      Effect.runPromise(loadConfig(project, { projectRootOverride: true }));
+    const load = () => Effect.runPromise(loadConfig(project, { projectRootOverride: true }));
     const first = await load();
     expect(first.codeFingerprint).toMatch(/^[0-9a-f]{32}$/);
     expect((await load()).codeFingerprint).toBe(first.codeFingerprint);
@@ -173,5 +180,174 @@ describe('loadConfig sets codeFingerprint', () => {
     await writeFile(helper, "export const word = 'two';\n");
     const second = await load();
     expect(second.codeFingerprint).not.toBe(first.codeFingerprint);
+  });
+});
+
+describe('the packages gesetz provides to a config', () => {
+  // Outside this repository: no `node_modules` on the way up has gesetz, so a
+  // config that loads got it from the loader, not from the project.
+  let project: string;
+
+  afterEach(async () => {
+    if (project !== undefined) await rm(project, { recursive: true, force: true });
+  });
+
+  const load = () =>
+    Effect.runPromise(Effect.either(loadConfig(project, { projectRootOverride: true })));
+
+  it('resolves each provided package through the resolver it is given', () => {
+    const seen: string[] = [];
+    const modules = providedModules((specifier) => {
+      seen.push(specifier);
+      return `file:///opt/gesetz/${specifier}/index.js`;
+    });
+    expect(Object.keys(modules)).toEqual([...PROVIDED_PACKAGES]);
+    expect(modules).toEqual({
+      gesetz: '/opt/gesetz/@gesetz/core/index.js',
+      '@gesetz/core': '/opt/gesetz/@gesetz/core/index.js',
+      '@gesetz/core/reporters': '/opt/gesetz/@gesetz/core/reporters/index.js',
+    });
+    expect(seen).toEqual(['@gesetz/core', '@gesetz/core/reporters']);
+  });
+
+  it("provides this gesetz's own core by default", () => {
+    const modules = providedModules();
+    expect(modules['gesetz']).toMatch(/core[\\/]dist[\\/]index\.js$/);
+    expect(modules['@gesetz/core/reporters']).toMatch(/reporters[\\/]index\.js$/);
+  });
+
+  it('loads a config importing gesetz in a project that has nothing installed', async () => {
+    project = await mkdtemp(nodePath.join(tmpdir(), 'gesetz-provided-'));
+    await writeFile(
+      nodePath.join(project, 'gesetz.config.ts'),
+      [
+        "import { defineConfig } from 'gesetz';",
+        "import { select } from '@gesetz/core';",
+        "import * as reporters from '@gesetz/core/reporters';",
+        'export default defineConfig({ rules: [], changedSince: typeof select === "function" && typeof reporters === "object" ? undefined : "x" });',
+        '',
+      ].join('\n'),
+    );
+    const result = await load();
+    expect(result._tag).toBe('Right');
+    if (result._tag === 'Right') expect(result.right.changedSince).toBeUndefined();
+  });
+
+  it("gives an adapter the project installed this gesetz's core, not one of its own", async () => {
+    project = await mkdtemp(nodePath.join(tmpdir(), 'gesetz-adapter-'));
+    // An adapter as the project installs it: its own `@gesetz/core` import, and no core beside it.
+    const adapter = nodePath.join(project, 'node_modules', '@acme', 'gesetz-hello');
+    await mkdir(adapter, { recursive: true });
+    await writeFile(
+      nodePath.join(adapter, 'package.json'),
+      JSON.stringify({ name: '@acme/gesetz-hello', type: 'module', exports: './index.js' }),
+    );
+    await writeFile(
+      nodePath.join(adapter, 'index.js'),
+      "import { defineConfig } from '@gesetz/core';\nexport const hello = () => defineConfig({ rules: [] });\n",
+    );
+    await writeFile(
+      nodePath.join(project, 'gesetz.config.ts'),
+      "import { hello } from '@acme/gesetz-hello';\nexport default hello();\n",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Right');
+  });
+
+  it('names a package the config uses and the project has not installed, and how to add it', async () => {
+    project = await mkdtemp(nodePath.join(tmpdir(), 'gesetz-missing-'));
+    await writeFile(nodePath.join(project, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+    await writeFile(
+      nodePath.join(project, 'gesetz.config.ts'),
+      [
+        "import { defineConfig } from 'gesetz';",
+        // Not @gesetz/command: a test run by pnpm has its packages on NODE_PATH.
+        "import { acme } from '@gesetz/acme-lint';",
+        'export default defineConfig({ rules: [acme()] });',
+        '',
+      ].join('\n'),
+    );
+    const result = await load();
+    expect(result._tag).toBe('Left');
+    if (result._tag === 'Left') {
+      expect(result.left).toBeInstanceOf(ConfigModuleMissingError);
+      expect(result.left.message).toBe(
+        "gesetz.config.ts uses @gesetz/acme-lint, which isn't installed in this project: add it with pnpm add -D @gesetz/acme-lint",
+      );
+    }
+  });
+
+  it('names the project module that imports the missing package', async () => {
+    project = await mkdtemp(nodePath.join(tmpdir(), 'gesetz-missing-helper-'));
+    await mkdir(nodePath.join(project, 'rules'));
+    await writeFile(
+      nodePath.join(project, 'rules', 'lint.ts'),
+      "import { oxlint } from '@gesetz/acme-oxlint';\nexport const lint = oxlint;\n",
+    );
+    await writeFile(
+      nodePath.join(project, 'gesetz.config.ts'),
+      "import { defineConfig } from 'gesetz';\nimport { lint } from './rules/lint';\nexport default defineConfig({ rules: lint ? [] : [] });\n",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Left');
+    if (result._tag === 'Left') {
+      expect(result.left.message).toBe(
+        `${nodePath.join('rules', 'lint.ts')} uses @gesetz/acme-oxlint, which isn't installed in this project: add it with npm add -D @gesetz/acme-oxlint`,
+      );
+    }
+  });
+
+  it('keeps any other failed import a config error', async () => {
+    project = await mkdtemp(nodePath.join(tmpdir(), 'gesetz-broken-'));
+    await writeFile(
+      nodePath.join(project, 'gesetz.config.ts'),
+      "import { x } from './nowhere';\nexport default x;\n",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Left');
+    if (result._tag === 'Left') expect(result.left).toBeInstanceOf(ConfigNotFoundError);
+  });
+});
+
+describe('missingModuleOf', () => {
+  const config = '/srv/acme/gesetz.config.ts';
+  const notFound = (specifier: string, requireStack?: unknown) =>
+    Object.assign(new Error(`Cannot find module '${specifier}'\nRequire stack:\n- x`), {
+      code: 'MODULE_NOT_FOUND',
+      ...(requireStack === undefined ? {} : { requireStack }),
+    });
+
+  it('leaves out what is not a missing module', () => {
+    expect(missingModuleOf('text', config)).toBeUndefined();
+    expect(missingModuleOf(null, config)).toBeUndefined();
+    expect(missingModuleOf(new Error("Cannot find module 'x'"), config)).toBeUndefined();
+    expect(missingModuleOf({ code: 'MODULE_NOT_FOUND', message: 42 }, config)).toBeUndefined();
+    expect(
+      missingModuleOf({ code: 'MODULE_NOT_FOUND', message: 'something else' }, config),
+    ).toBeUndefined();
+  });
+
+  it('leaves out a missing file of the project', () => {
+    expect(missingModuleOf(notFound('./rules/x'), config)).toBeUndefined();
+    expect(missingModuleOf(notFound('/srv/acme/rules/x.ts'), config)).toBeUndefined();
+  });
+
+  it('leaves out a package that another package fails to find: that install is broken', () => {
+    expect(
+      missingModuleOf(
+        notFound('effect', ['/srv/acme/node_modules/@gesetz/command/dist/index.js']),
+        config,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('names the package of a subpath, and the config when the stack does not say', () => {
+    const scoped = missingModuleOf(notFound('@gesetz/core-x/sub/path'), config);
+    expect(scoped?.packageName).toBe('@gesetz/core-x');
+    expect(scoped?.importer).toBe('gesetz.config.ts');
+    const plain = missingModuleOf(notFound('lodash/fp', [42]), config);
+    expect(plain?.packageName).toBe('lodash');
+    expect(plain?.importer).toBe('gesetz.config.ts');
+    expect(plain?._tag).toBe('ConfigModuleMissingError');
   });
 });

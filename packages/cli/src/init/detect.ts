@@ -194,13 +194,19 @@ function frameworkToPreset(fw: Framework): PresetId {
   }
 }
 
-function detectPackageManager(cwd: string, isLaravel: boolean): PackageManager {
-  if (isLaravel) return 'composer';
-  if (exists(nodePath.join(cwd, 'bun.lock'))) return 'bun';
+/** The JavaScript package manager a project's lockfile names; npm without one. */
+export function lockfilePackageManager(cwd: string): Exclude<PackageManager, 'composer'> {
+  if (exists(nodePath.join(cwd, 'bun.lock')) || exists(nodePath.join(cwd, 'bun.lockb'))) {
+    return 'bun';
+  }
   if (exists(nodePath.join(cwd, 'pnpm-lock.yaml'))) return 'pnpm';
   if (exists(nodePath.join(cwd, 'package-lock.json'))) return 'npm';
   if (exists(nodePath.join(cwd, 'yarn.lock'))) return 'yarn';
   return 'npm';
+}
+
+function detectPackageManager(cwd: string, isLaravel: boolean): PackageManager {
+  return isLaravel ? 'composer' : lockfilePackageManager(cwd);
 }
 
 const CONFIG_FILENAMES = [

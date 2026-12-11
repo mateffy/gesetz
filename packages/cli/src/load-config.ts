@@ -8,7 +8,9 @@ import * as nodePath from 'node:path';
 import * as nodeFs from 'node:fs';
 import { Effect } from 'effect';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { createJiti } from 'jiti';
+import { lockfilePackageManager } from './init/detect';
 import { gesetzVersion } from './version';
 import type { ResolvedConfig } from '@gesetz/core';
 
@@ -30,6 +32,87 @@ export class ConfigNotFoundError extends Error {
         `  export default defineConfig({ rules: [] });`,
     );
   }
+}
+
+/**
+ * A package the config (or a module it loads) imports and the project does not
+ * have: `gesetz.config.ts uses @gesetz/command, which isn't installed in this
+ * project: add it with pnpm add -D @gesetz/command`.
+ */
+export class ConfigModuleMissingError extends Error {
+  readonly _tag = 'ConfigModuleMissingError';
+  constructor(
+    readonly importer: string,
+    readonly packageName: string,
+    readonly packageManager: string,
+  ) {
+    super(
+      `${importer} uses ${packageName}, which isn't installed in this project: ` +
+        `add it with ${packageManager} add -D ${packageName}`,
+    );
+  }
+}
+
+/**
+ * The packages the running gesetz provides to a config, whatever the project
+ * has installed: `gesetz` and `@gesetz/core` are this gesetz's own core. A
+ * config's `import { defineConfig } from 'gesetz'` needs nothing installed, and
+ * an adapter the project installs (`@gesetz/command`, `@gesetz/oxlint`) runs on
+ * the same core as the CLI that loads it, never a second copy. Only the
+ * adapters a config imports are the project's to install.
+ */
+export const PROVIDED_PACKAGES = ['gesetz', '@gesetz/core', '@gesetz/core/reporters'] as const;
+
+/** Where each of `PROVIDED_PACKAGES` is, for this gesetz: the loader's aliases. */
+export function providedModules(
+  resolve: (specifier: string) => string = (specifier) => import.meta.resolve(specifier),
+): Record<string, string> {
+  const core = fileURLToPath(resolve('@gesetz/core'));
+  return {
+    gesetz: core,
+    '@gesetz/core': core,
+    '@gesetz/core/reporters': fileURLToPath(resolve('@gesetz/core/reporters')),
+  };
+}
+
+/** The package a bare specifier names: `@scope/name` or `name`, without a subpath. */
+function packageNameOf(specifier: string): string {
+  const parts = specifier.split('/');
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? specifier);
+}
+
+/**
+ * A failed import that is a package the project has not installed, imported by
+ * the config or one of the project's own modules, as the error that says what
+ * to add and how. Anything else (a syntax error, a package's own broken
+ * install) is undefined.
+ */
+export function missingModuleOf(
+  error: unknown,
+  configPath: string,
+): ConfigModuleMissingError | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const { code, message, requireStack } = error as {
+    code?: unknown;
+    message?: unknown;
+    requireStack?: unknown;
+  };
+  if (code !== 'MODULE_NOT_FOUND' || typeof message !== 'string') return undefined;
+  const specifier = /^Cannot find module '([^']+)'/.exec(message)?.[1];
+  if (specifier === undefined || specifier.startsWith('.') || nodePath.isAbsolute(specifier)) {
+    return undefined;
+  }
+  const importer =
+    Array.isArray(requireStack) && typeof requireStack[0] === 'string'
+      ? requireStack[0]
+      : configPath;
+  if (importer.split(nodePath.sep).includes('node_modules')) return undefined;
+  const base = nodePath.dirname(configPath);
+  return new ConfigModuleMissingError(
+    nodePath.relative(base, importer),
+    packageNameOf(specifier),
+    lockfilePackageManager(base),
+  );
 }
 
 export interface LoadConfigOverrides {
@@ -67,7 +150,9 @@ export function codeFingerprintOf(
   hash.update(`gesetz:${gesetzVersion()}\0`);
   const modules = new Set([configPath, ...loadedModules]);
   const local = [...modules]
-    .filter((path) => nodePath.isAbsolute(path) && !path.split(nodePath.sep).includes('node_modules'))
+    .filter(
+      (path) => nodePath.isAbsolute(path) && !path.split(nodePath.sep).includes('node_modules'),
+    )
     .sort();
   for (const path of local) {
     hash.update(`${path}\0`);
@@ -90,7 +175,7 @@ export function codeFingerprintOf(
 export function loadConfig(
   projectRoot: string,
   overrides?: LoadConfigOverrides,
-): Effect.Effect<ResolvedConfig, ConfigNotFoundError> {
+): Effect.Effect<ResolvedConfig, ConfigNotFoundError | ConfigModuleMissingError> {
   return Effect.gen(function* () {
     const resolvedConfigPath =
       overrides?.configPath !== undefined
@@ -108,7 +193,9 @@ export function loadConfig(
     // `.js`/`.mjs`/`.cjs`, so it's a strict superset of the native `import()`
     // we used before. The jiti instance is cheap to create; its filesystem
     // transpile cache lives in `node_modules/.cache/jiti`.
-    const jiti = createJiti(import.meta.url, {
+    // Resolved from the config: a package it imports is the project's (or one
+    // of the provided ones), never one that happens to sit beside this gesetz.
+    const jiti = createJiti(resolvedConfigPath, {
       // Force jiti to transpile TypeScript itself rather than delegating to
       // Node's native (experimental) TS support. Node 22+ strips types only
       // for files in a `"type": "module"` package or with `.mts`/`.mjs` — a
@@ -116,10 +203,14 @@ export function loadConfig(
       // would otherwise fail to load. Disabling `tryNative` gives consistent
       // behavior across Node versions and package configurations.
       tryNative: false,
+      // The config, its helpers and the adapters it imports get this gesetz's own
+      // core, so nothing but the adapters needs installing in the project.
+      alias: providedModules(),
     });
     const mod = (yield* Effect.tryPromise({
       try: () => jiti.import(resolvedConfigPath),
       catch: (e) =>
+        missingModuleOf(e, resolvedConfigPath) ??
         new ConfigNotFoundError(
           `${projectRoot} (failed to import ${resolvedConfigPath}: ${String(e)})`,
         ),
@@ -147,8 +238,7 @@ export function loadConfig(
     };
 
     // Apply CLI overrides
-    const config =
-      overrides?.projectRootOverride === true ? { ...loaded, projectRoot } : loaded;
+    const config = overrides?.projectRootOverride === true ? { ...loaded, projectRoot } : loaded;
     if (overrides?.changedSince !== undefined) {
       return { ...config, changedSince: overrides.changedSince };
     }

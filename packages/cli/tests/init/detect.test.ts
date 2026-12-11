@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as nodePath from 'node:path';
-import { detectProject } from '../../src/init/detect';
+import { detectProject, lockfilePackageManager } from '../../src/init/detect';
 
 let dir: string;
 beforeEach(async () => {
@@ -69,6 +69,21 @@ describe('detectProject', () => {
 
   it('falls back to npm when there is no lockfile', () => {
     expect(detectProject(dir).packageManager).toBe('npm');
+  });
+
+  it.each([
+    ['bun.lockb', 'bun'],
+    ['pnpm-lock.yaml', 'pnpm'],
+    ['package-lock.json', 'npm'],
+    ['yarn.lock', 'yarn'],
+  ])('names the JavaScript package manager of %s', async (lockfile, manager) => {
+    await write(lockfile, '');
+    expect(lockfilePackageManager(dir)).toBe(manager);
+  });
+
+  it('names npm for a Laravel project without a JavaScript lockfile', async () => {
+    await write('composer.json', '{}');
+    expect(lockfilePackageManager(dir)).toBe('npm');
   });
 
   it('reports the layout flags it can see', async () => {

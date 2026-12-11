@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **gesetz provides itself to a config.** A config's imports of `gesetz`, `@gesetz/core` and
+  `@gesetz/core/reporters`, and those of every adapter it loads, resolve to the running gesetz's
+  own core (`PROVIDED_PACKAGES`, `providedModules`). A project run by a gesetz from elsewhere (a
+  host that ships it, a global install) installs only the `@gesetz/*` adapters its config imports,
+  and an adapter never brings a second core. A config's other imports resolve from the config's
+  own folder, never from beside gesetz.
+- `@gesetz/cli` exports its entry as `@gesetz/cli/main`, so a host can run its own gesetz.
+
+### Added
+
+- **A missing adapter says what to add.** A config (or a project module it loads) importing a
+  package the project has not installed fails with `ConfigModuleMissingError`: "gesetz.config.ts
+  uses @gesetz/command, which isn't installed in this project: add it with pnpm add -D
+  @gesetz/command", with the package manager of the project's lockfile (bun, pnpm, npm or yarn;
+  `lockfilePackageManager`).
+
 ### Fixed
 
 - **A broken oxlint passed.** `@gesetz/oxlint` read an empty stdout as a clean run, whatever
