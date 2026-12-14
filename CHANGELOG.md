@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0-rc.12] — unreleased
+
+### Added
+
+- **A host provides every gesetz package.** A host that runs gesetz for a project names, in
+  `GESETZ_PACKAGES_FROM`, the folder whose `package.json` depends on the `@gesetz/*` adapters.
+  Then `gesetz` and every `@gesetz/*` import of a config, and of every adapter it loads, resolve to
+  the host's copies (`hostModules`, every entry of each package's `exports`), whatever the project
+  has installed: the project installs nothing of gesetz, and an older adapter in its
+  `node_modules` is not used. The core stays the running gesetz's own. File workers and a daemon
+  this gesetz starts inherit it. A `@gesetz/*` package the host lacks fails with
+  `ConfigModuleNotProvidedError`, never with a command to install it; a host folder without a
+  manifest, or without a package its manifest names, fails with `PackagesFromError`. A config's
+  other imports still resolve from the project, and one it lacks still says how to add it.
+
+### Fixed
+
+- **`@gesetz/eslint` ran the ESLint beside itself.** It imported `eslint` from its own folder, so
+  an adapter provided by a host ran the host's ESLint, or none. It now loads the project's
+  `eslint`, resolved from the folder it runs in (`projectEslint`).
+
 ## [3.0.0-rc.11] — unreleased
 
 ### Changed

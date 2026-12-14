@@ -2,7 +2,13 @@
 export { runGesetz } from './main';
 
 // Re-export public types useful for programmatic usage of the CLI layer
-export { loadConfig, ConfigNotFoundError } from './load-config';
+export {
+  loadConfig,
+  ConfigNotFoundError,
+  ConfigModuleNotProvidedError,
+  PACKAGES_FROM_ENV,
+  PackagesFromError,
+} from './load-config';
 export {
   formatCategoryTable,
   formatViolations,

@@ -36,8 +36,9 @@ export class ConfigNotFoundError extends Error {
 
 /**
  * A package the config (or a module it loads) imports and the project does not
- * have: `gesetz.config.ts uses @gesetz/command, which isn't installed in this
- * project: add it with pnpm add -D @gesetz/command`.
+ * have: `gesetz.config.ts uses lodash, which isn't installed in this project:
+ * add it with pnpm add -D lodash`. Never a package a host provides: see
+ * `ConfigModuleNotProvidedError`.
  */
 export class ConfigModuleMissingError extends Error {
   readonly _tag = 'ConfigModuleMissingError';
@@ -54,21 +55,131 @@ export class ConfigModuleMissingError extends Error {
 }
 
 /**
+ * A `@gesetz/*` package the config imports and the host that runs gesetz does
+ * not provide (`GESETZ_PACKAGES_FROM`): a package that is not one of gesetz's,
+ * or a host without it. The project cannot add it: under a host, gesetz's
+ * packages are the host's, never the project's.
+ */
+export class ConfigModuleNotProvidedError extends Error {
+  readonly _tag = 'ConfigModuleNotProvidedError';
+  constructor(
+    readonly importer: string,
+    readonly packageName: string,
+    readonly packagesFrom: string,
+  ) {
+    super(
+      `${importer} uses ${packageName}, which the gesetz running it (${packagesFrom}) does not provide`,
+    );
+  }
+}
+
+/** A `GESETZ_PACKAGES_FROM` that names no folder of packages, or one that lacks a package it lists. */
+export class PackagesFromError extends Error {
+  readonly _tag = 'PackagesFromError';
+}
+
+/**
  * The packages the running gesetz provides to a config, whatever the project
  * has installed: `gesetz` and `@gesetz/core` are this gesetz's own core. A
  * config's `import { defineConfig } from 'gesetz'` needs nothing installed, and
- * an adapter the project installs (`@gesetz/command`, `@gesetz/oxlint`) runs on
- * the same core as the CLI that loads it, never a second copy. Only the
- * adapters a config imports are the project's to install.
+ * every adapter runs on the same core as the CLI that loads it, never a second
+ * copy.
  */
 export const PROVIDED_PACKAGES = ['gesetz', '@gesetz/core', '@gesetz/core/reporters'] as const;
 
-/** Where each of `PROVIDED_PACKAGES` is, for this gesetz: the loader's aliases. */
+/**
+ * The environment variable by which a host that runs gesetz (fabrik) provides
+ * gesetz's packages: a folder whose `package.json` depends on the `@gesetz/*`
+ * adapters. Set, every `@gesetz/*` import of a config, and of every adapter it
+ * loads, resolves to the host's copy, whatever the project has installed; a
+ * project then installs nothing of gesetz. Unset, adapters resolve from the
+ * project. It is inherited by the file workers and a daemon this gesetz starts.
+ */
+export const PACKAGES_FROM_ENV = 'GESETZ_PACKAGES_FROM';
+
+/** The scope of gesetz's packages: `gesetz` and `@gesetz/*`. */
+export function isGesetzPackage(name: string): boolean {
+  return name === 'gesetz' || name.startsWith('@gesetz/');
+}
+
+/** The file an `exports` target names for `import`: a path, or the `import` or `default` of a conditions object. */
+function importTarget(target: unknown): string | undefined {
+  if (typeof target === 'string') return target;
+  if (typeof target !== 'object' || target === null) return undefined;
+  const conditions = target as Record<string, unknown>;
+  return importTarget(conditions['import'] ?? conditions['default']);
+}
+
+/** The folder of package `name` as Node finds it from `folder`: `node_modules/<name>` there or in a folder above. */
+function packageFolderOf(folder: string, name: string): string | undefined {
+  for (let at = folder; ; at = nodePath.dirname(at)) {
+    const candidate = nodePath.join(at, 'node_modules', name);
+    if (nodeFs.existsSync(nodePath.join(candidate, 'package.json'))) {
+      return nodeFs.realpathSync(candidate);
+    }
+    if (nodePath.dirname(at) === at) return undefined;
+  }
+}
+
+function manifestOf(path: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(nodeFs.readFileSync(path, 'utf8'));
+  return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+}
+
+/**
+ * The `@gesetz/*` packages a host provides, as the loader's aliases: each
+ * package the folder's `package.json` depends on, at every entry its `exports`
+ * names (`@gesetz/command`, `@gesetz/cli/main`).
+ */
+export function hostModules(packagesFrom: string): Record<string, string> {
+  const folder = nodePath.resolve(packagesFrom);
+  const manifestPath = nodePath.join(folder, 'package.json');
+  if (!nodeFs.existsSync(manifestPath)) {
+    throw new PackagesFromError(
+      `${PACKAGES_FROM_ENV} is ${packagesFrom}, which has no package.json naming gesetz's packages`,
+    );
+  }
+  const dependencies = manifestOf(manifestPath)['dependencies'];
+  const names = Object.keys(
+    typeof dependencies === 'object' && dependencies !== null ? dependencies : {},
+  ).filter((name) => name.startsWith('@gesetz/'));
+  const aliases: Record<string, string> = {};
+  for (const name of names) {
+    const packageFolder = packageFolderOf(folder, name);
+    if (packageFolder === undefined) {
+      throw new PackagesFromError(
+        `${PACKAGES_FROM_ENV} is ${packagesFrom}, which depends on ${name} but has it nowhere in its node_modules`,
+      );
+    }
+    const manifest = manifestOf(nodePath.join(packageFolder, 'package.json'));
+    const exportsField = manifest['exports'];
+    const entries: [string, unknown][] =
+      typeof exportsField === 'object' &&
+      exportsField !== null &&
+      Object.keys(exportsField).every((key) => key.startsWith('.'))
+        ? Object.entries(exportsField)
+        : [['.', exportsField]];
+    for (const [subpath, target] of entries) {
+      const file = importTarget(target);
+      if (subpath.includes('*') || file === undefined) continue;
+      aliases[`${name}${subpath.slice(1)}`] = nodePath.join(packageFolder, file);
+    }
+  }
+  return aliases;
+}
+
+/**
+ * The loader's aliases: the host's packages (`packagesFrom`, see
+ * `PACKAGES_FROM_ENV`), then `PROVIDED_PACKAGES` as this gesetz's own core,
+ * which no host replaces.
+ */
 export function providedModules(
   resolve: (specifier: string) => string = (specifier) => import.meta.resolve(specifier),
+  packagesFrom?: string | undefined,
 ): Record<string, string> {
   const core = fileURLToPath(resolve('@gesetz/core'));
   return {
+    ...(packagesFrom === undefined || packagesFrom === '' ? {} : hostModules(packagesFrom)),
     gesetz: core,
     '@gesetz/core': core,
     '@gesetz/core/reporters': fileURLToPath(resolve('@gesetz/core/reporters')),
@@ -82,15 +193,17 @@ function packageNameOf(specifier: string): string {
 }
 
 /**
- * A failed import that is a package the project has not installed, imported by
- * the config or one of the project's own modules, as the error that says what
- * to add and how. Anything else (a syntax error, a package's own broken
- * install) is undefined.
+ * A failed import that is a package the config or one of the project's own
+ * modules imports and nobody provides, as the error that says so: under a host
+ * (`packagesFrom`), a gesetz package is the host's to provide; any other is the
+ * project's to install, and the error says how. Anything else (a syntax error, a
+ * package's own broken install) is undefined.
  */
 export function missingModuleOf(
   error: unknown,
   configPath: string,
-): ConfigModuleMissingError | undefined {
+  packagesFrom?: string | undefined,
+): ConfigModuleMissingError | ConfigModuleNotProvidedError | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
   const { code, message, requireStack } = error as {
     code?: unknown;
@@ -108,9 +221,17 @@ export function missingModuleOf(
       : configPath;
   if (importer.split(nodePath.sep).includes('node_modules')) return undefined;
   const base = nodePath.dirname(configPath);
+  const packageName = packageNameOf(specifier);
+  if (packagesFrom !== undefined && packagesFrom !== '' && isGesetzPackage(packageName)) {
+    return new ConfigModuleNotProvidedError(
+      nodePath.relative(base, importer),
+      packageName,
+      packagesFrom,
+    );
+  }
   return new ConfigModuleMissingError(
     nodePath.relative(base, importer),
-    packageNameOf(specifier),
+    packageName,
     lockfilePackageManager(base),
   );
 }
@@ -175,7 +296,10 @@ export function codeFingerprintOf(
 export function loadConfig(
   projectRoot: string,
   overrides?: LoadConfigOverrides,
-): Effect.Effect<ResolvedConfig, ConfigNotFoundError | ConfigModuleMissingError> {
+): Effect.Effect<
+  ResolvedConfig,
+  ConfigNotFoundError | ConfigModuleMissingError | ConfigModuleNotProvidedError | PackagesFromError
+> {
   return Effect.gen(function* () {
     const resolvedConfigPath =
       overrides?.configPath !== undefined
@@ -195,6 +319,14 @@ export function loadConfig(
     // transpile cache lives in `node_modules/.cache/jiti`.
     // Resolved from the config: a package it imports is the project's (or one
     // of the provided ones), never one that happens to sit beside this gesetz.
+    const packagesFrom = process.env[PACKAGES_FROM_ENV];
+    const alias = yield* Effect.try({
+      try: () => providedModules(undefined, packagesFrom),
+      catch: (e) =>
+        e instanceof PackagesFromError
+          ? e
+          : new PackagesFromError(`${PACKAGES_FROM_ENV}: ${String(e)}`),
+    });
     const jiti = createJiti(resolvedConfigPath, {
       // Force jiti to transpile TypeScript itself rather than delegating to
       // Node's native (experimental) TS support. Node 22+ strips types only
@@ -204,13 +336,14 @@ export function loadConfig(
       // behavior across Node versions and package configurations.
       tryNative: false,
       // The config, its helpers and the adapters it imports get this gesetz's own
-      // core, so nothing but the adapters needs installing in the project.
-      alias: providedModules(),
+      // core, and a host's adapters (`GESETZ_PACKAGES_FROM`): under a host the
+      // project installs nothing of gesetz.
+      alias,
     });
     const mod = (yield* Effect.tryPromise({
       try: () => jiti.import(resolvedConfigPath),
       catch: (e) =>
-        missingModuleOf(e, resolvedConfigPath) ??
+        missingModuleOf(e, resolvedConfigPath, packagesFrom) ??
         new ConfigNotFoundError(
           `${projectRoot} (failed to import ${resolvedConfigPath}: ${String(e)})`,
         ),

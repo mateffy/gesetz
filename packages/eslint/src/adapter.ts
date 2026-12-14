@@ -1,4 +1,6 @@
+import { createRequire } from 'node:module';
 import * as nodePath from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Effect } from 'effect';
 import type { Rule, ToolReplacement, Violation } from '@gesetz/core';
 import { FileFilter, ProjectRoot, resolveToolCwd, toolScope, toolWatchPatterns } from '@gesetz/core';
@@ -40,8 +42,18 @@ interface EslintModule {
 }
 
 /**
+ * The project's own ESLint, as a module URL: `eslint` resolved from the folder
+ * the tool runs in, the way the project's own scripts find it. Never one beside
+ * this adapter: the adapter may come from elsewhere (a host that provides
+ * gesetz's packages), and the ESLint that checks a project is the project's.
+ */
+export function projectEslint(cwd: string): string {
+  return pathToFileURL(createRequire(nodePath.join(cwd, 'package.json')).resolve('eslint')).href;
+}
+
+/**
  * Creates a Rule that runs ESLint programmatically and maps output to Violations.
- * Requires `eslint` to be installed as a peer dependency.
+ * Requires `eslint` installed in the project (see `projectEslint`).
  *
  * @example
  * eslint({ pattern: 'src/**\/*.{ts,tsx}', label: 'ESLint' })
@@ -55,9 +67,7 @@ async function executeEslint(
   const results = await Effect.runPromise(
     Effect.tryPromise({
       try: async () => {
-        // @ts-ignore — eslint is an optional peer dep; present in some
-        // workspaces, absent in others. Cast to EslintModule for a typed surface.
-        const eslintModule = (await import('eslint')) as unknown as EslintModule;
+        const eslintModule = (await import(projectEslint(cwd))) as EslintModule;
         if (typeof eslintModule.ESLint !== 'function') {
           throw new Error('eslint module does not export ESLint class');
         }

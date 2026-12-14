@@ -1,6 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import * as nodePath from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Effect, Layer } from 'effect';
-import { eslint } from '../src/adapter';
+import { pathToFileURL } from 'node:url';
+import { eslint, projectEslint } from '../src/adapter';
 import {
   MemoryFileSystem,
   ProjectRootLive,
@@ -17,58 +21,66 @@ const TestLayer = Layer.mergeAll(
   FileFilterLive(null),
 );
 
-// Track patterns passed to lintFiles so we can verify them in tests
-let lastLintFilesPatterns: string[] = [];
+/**
+ * The project the rule lints: its own `eslint` (a stand-in, in its
+ * `node_modules`), which the adapter loads from there, never from beside itself.
+ */
+let PROJECT = '';
 
-// Mock the eslint module so the dynamic import resolves without needing the real package
-vi.mock('eslint', () => {
-  return {
-    ESLint: class MockESLint {
-      constructor(public options: { cwd: string; overrideConfigFile?: string }) {}
-      async lintFiles(patterns: string[]) {
-        lastLintFilesPatterns = patterns;
-        if (patterns.includes('throw')) {
-          throw new Error('lint failed');
-        }
-        return [
-          {
-            filePath: '/project/src/a.ts',
-            messages: [
-              {
-                ruleId: 'no-unused-vars',
-                message: "'x' is assigned but never used.",
-                line: 5,
-                column: 7,
-                severity: 2 as const,
-              },
-              {
-                ruleId: 'prefer-const',
-                message: "'y' is never reassigned.",
-                line: 10,
-                column: 3,
-                severity: 1 as const,
-              },
-            ],
-          },
-          {
-            filePath: '/project/src/b.ts',
-            messages: [],
-          },
-        ];
-      }
-    },
-  };
+/** The patterns the project's ESLint was last handed. */
+function lintedPatterns(): string[] {
+  return (globalThis as { __eslintPatterns?: string[] }).__eslintPatterns ?? [];
+}
+
+const FAKE_ESLINT = `
+class ESLint {
+  constructor(options) { this.options = options; }
+  async lintFiles(patterns) {
+    globalThis.__eslintPatterns = patterns;
+    if (patterns.includes('throw')) throw new Error('lint failed');
+    return [
+      {
+        filePath: '/project/src/a.ts',
+        messages: [
+          { ruleId: 'no-unused-vars', message: "'x' is assigned but never used.", line: 5, column: 7, severity: 2 },
+          { ruleId: 'prefer-const', message: "'y' is never reassigned.", line: 10, column: 3, severity: 1 },
+        ],
+      },
+      { filePath: '/project/src/b.ts', messages: [] },
+    ];
+  }
+}
+module.exports = { ESLint };
+`;
+
+beforeAll(async () => {
+  PROJECT = await mkdtemp(nodePath.join(tmpdir(), 'gesetz-eslint-'));
+  const eslintFolder = nodePath.join(PROJECT, 'node_modules', 'eslint');
+  await mkdir(eslintFolder, { recursive: true });
+  await writeFile(
+    nodePath.join(eslintFolder, 'package.json'),
+    JSON.stringify({ name: 'eslint', main: 'index.cjs' }),
+  );
+  await writeFile(nodePath.join(eslintFolder, 'index.cjs'), FAKE_ESLINT);
+});
+
+afterAll(async () => {
+  await rm(PROJECT, { recursive: true, force: true });
 });
 
 describe('eslint adapter', () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
-    vi.clearAllMocks();
-    lastLintFilesPatterns = [];
+    (globalThis as { __eslintPatterns?: string[] }).__eslintPatterns = [];
+  });
+
+  it("loads the project's own eslint, from the folder it runs in", () => {
+    expect(projectEslint(PROJECT)).toBe(
+      pathToFileURL(nodePath.join(PROJECT, 'node_modules', 'eslint', 'index.cjs')).href,
+    );
   });
 
   it('maps ESLint messages to violations', async () => {
-    const rule = eslint({ cwd: '/project', label: 'ESLint' });
+    const rule = eslint({ cwd: PROJECT, label: 'ESLint' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
 
     expect(violations).toHaveLength(2);
@@ -85,15 +97,14 @@ describe('eslint adapter', () => {
   });
 
   it('passes overrideConfigFile to ESLint constructor', async () => {
-    const rule = eslint({ cwd: '/project', overrideConfigFile: 'custom.config.mjs' });
+    const rule = eslint({ cwd: PROJECT, overrideConfigFile: 'custom.config.mjs' });
     await Effect.runPromise(Effect.provide(rule.run, TestLayer));
 
-    // The mock ESLint constructor receives the options; we verify the rule still runs
     expect(rule.id).toBe('eslint');
   });
 
   it('reports a violation when ESLint throws', async () => {
-    const rule = eslint({ cwd: '/project', pattern: 'throw' });
+    const rule = eslint({ cwd: PROJECT, pattern: 'throw' });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
     expect(violations).toHaveLength(1);
     expect(violations[0]?.severity).toBe('error');
@@ -101,9 +112,9 @@ describe('eslint adapter', () => {
   });
 
   it('returns empty array when no messages', async () => {
-    // The mock returns one file with no messages, so we still get violations from a.ts
+    // The project's eslint returns one file with no messages, and violations from a.ts
     // This test verifies the adapter handles empty messages gracefully
-    const rule = eslint({ cwd: '/project' });
+    const rule = eslint({ cwd: PROJECT });
     const violations = await Effect.runPromise(Effect.provide(rule.run, TestLayer));
     const bViolations = violations.filter((v) => v.path.includes('b.ts'));
     expect(bViolations).toHaveLength(0);
@@ -111,43 +122,41 @@ describe('eslint adapter', () => {
 
   describe('project runs honour a --files request', () => {
     it('runs over its own patterns when nothing was requested', async () => {
-      lastLintFilesPatterns = [];
-      const rule = eslint({ pattern: 'src/**/*.ts', cwd: '/project' });
+      const rule = eslint({ pattern: 'src/**/*.ts', cwd: PROJECT });
       await rule.project!.run({
-        rootDir: '/project',
+        rootDir: PROJECT,
         changedFiles: ['src/a.ts'],
         requestedPaths: null,
       });
-      expect(lastLintFilesPatterns).toEqual(['src/**/*.ts']);
+      expect(lintedPatterns()).toEqual(['src/**/*.ts']);
     });
 
     it('runs over the requested files when there is one', async () => {
-      const rule = eslint({ pattern: 'src/**/*.ts', cwd: '/project' });
+      const rule = eslint({ pattern: 'src/**/*.ts', cwd: PROJECT });
       await rule.project!.run({
-        rootDir: '/project',
+        rootDir: PROJECT,
         changedFiles: ['src/a.ts', 'src/b.ts'],
         requestedPaths: ['src/a.ts', 'src/b.ts'],
       });
-      expect(lastLintFilesPatterns).toEqual(['src/a.ts', 'src/b.ts']);
+      expect(lintedPatterns()).toEqual(['src/a.ts', 'src/b.ts']);
     });
 
     it('does not call the linter at all when the request matches none of its files', async () => {
-      lastLintFilesPatterns = [];
-      const rule = eslint({ pattern: 'src/**/*.ts', cwd: '/project' });
+      const rule = eslint({ pattern: 'src/**/*.ts', cwd: PROJECT });
       await rule.project!.run({
-        rootDir: '/project',
+        rootDir: PROJECT,
         changedFiles: ['src/a.ts'],
         requestedPaths: ['src/a.php'],
       });
       // Handing the linter an empty list would make it scan nothing and report
       // success, so the adapter must skip it instead.
-      expect(lastLintFilesPatterns).toEqual([]);
+      expect(lintedPatterns()).toEqual([]);
     });
   });
 
   describe('FileFilter integration', () => {
     it('passes FileFilter patterns to lintFiles when --files is active', async () => {
-      const rule = eslint({ cwd: '/project' });
+      const rule = eslint({ cwd: PROJECT });
       await Effect.runPromise(
         Effect.provide(
           rule.run,
@@ -161,25 +170,25 @@ describe('eslint adapter', () => {
         ),
       );
 
-      expect(lastLintFilesPatterns).toEqual(['src/app/**', 'src/lib/**']);
+      expect(lintedPatterns()).toEqual(['src/app/**', 'src/lib/**']);
     });
 
     it('uses adapter pattern when FileFilter is null', async () => {
-      const rule = eslint({ cwd: '/project', pattern: 'src/custom/**' });
+      const rule = eslint({ cwd: PROJECT, pattern: 'src/custom/**' });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
 
-      expect(lastLintFilesPatterns).toEqual(['src/custom/**']);
+      expect(lintedPatterns()).toEqual(['src/custom/**']);
     });
 
     it('defaults to ["."] when no pattern and no FileFilter', async () => {
-      const rule = eslint({ cwd: '/project' });
+      const rule = eslint({ cwd: PROJECT });
       await Effect.runPromise(Effect.provide(rule.run, TestLayer));
 
-      expect(lastLintFilesPatterns).toEqual(['.']);
+      expect(lintedPatterns()).toEqual(['.']);
     });
 
     it('FileFilter patterns override adapter pattern', async () => {
-      const rule = eslint({ cwd: '/project', pattern: 'src/everything/**' });
+      const rule = eslint({ cwd: PROJECT, pattern: 'src/everything/**' });
       await Effect.runPromise(
         Effect.provide(
           rule.run,
@@ -193,7 +202,7 @@ describe('eslint adapter', () => {
         ),
       );
 
-      expect(lastLintFilesPatterns).toEqual(['src/subset/**']);
+      expect(lintedPatterns()).toEqual(['src/subset/**']);
     });
   });
 });

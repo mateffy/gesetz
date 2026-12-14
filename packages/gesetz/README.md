@@ -45,14 +45,39 @@ bun add -d @gesetz/eslint @gesetz/vitest @gesetz/typescript
 
 **gesetz provides itself to your config.** A config's imports of `gesetz` and `@gesetz/core` resolve
 to the gesetz that loads it, and so does every adapter's own `@gesetz/core`: one core, the
-running one. So a project only needs the `@gesetz/*` adapters its config imports. When gesetz
-comes from elsewhere — a host that ships it (fabrik runs its own gesetz), a global install, or
-`npx gesetz` — a project installs no `gesetz` at all. A config that imports an adapter the project
-lacks fails with the package and the command that adds it, for the project's package manager:
+running one. Run on its own, gesetz finds the `@gesetz/*` adapters a config imports in the
+project, which installs them; one it lacks fails with the package and the command that adds it:
 
 ```
 gesetz.config.ts uses @gesetz/command, which isn't installed in this project: add it with bun add -D @gesetz/command
 ```
+
+**A host provides every gesetz package.** A tool that runs gesetz for a project (fabrik does)
+depends on the adapters itself and names the folder whose `package.json` lists them in
+`GESETZ_PACKAGES_FROM`. Then `gesetz` and every `@gesetz/*` import, of the config and of every
+adapter it loads, resolves to the host's copy, whatever the project has installed: a project
+installs nothing of gesetz, not even an adapter, and an older adapter in its `node_modules` is not
+used. A `@gesetz/*` package the host does not have fails with
+`gesetz.config.ts uses @gesetz/x, which the gesetz running it (<folder>) does not provide`. A
+config's other imports (its own helpers, a library) still resolve from the project.
+
+**The tools an adapter runs are the project's**, wherever the adapter comes from: an adapter
+checks the project with the project's own tool, found from the folder it runs in (the project
+root, or its `cwd` option), never beside the adapter. An explicit `bin` option always wins.
+
+| Adapter | The tool it runs |
+| --- | --- |
+| `@gesetz/vitest` | `node_modules/.bin/vitest` |
+| `@gesetz/oxlint`, `@gesetz/oxfmt`, `@gesetz/prettier` | `node_modules/.bin/<tool>`, else `<tool>` on `PATH` |
+| `@gesetz/storybook` | `node_modules/.bin/test-storybook`, else on `PATH` |
+| `@gesetz/bun-test` | `node_modules/.bin/bun`, else `bun` on `PATH` |
+| `@gesetz/tsc` | `tsc` on `PATH` (`bin` for `vue-tsc` or a local one) |
+| `@gesetz/eslint` | the project's `eslint` package, resolved from the folder it runs in |
+| `@gesetz/phpunit`, `@gesetz/pest`, `@gesetz/phpstan` | `vendor/bin/<tool>` |
+| `@gesetz/command` | the command line, by `/bin/sh` in the project, with its `PATH` |
+
+The parsers some adapters read code with (`@gesetz/typescript`'s, `@gesetz/php`'s) are part of
+the adapter, not a tool of the project.
 
 ### 2. Initialize a config
 

@@ -5,9 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
 import {
   ConfigModuleMissingError,
+  ConfigModuleNotProvidedError,
   ConfigNotFoundError,
+  PACKAGES_FROM_ENV,
   PROVIDED_PACKAGES,
+  PackagesFromError,
   codeFingerprintOf,
+  hostModules,
+  isGesetzPackage,
   loadConfig,
   missingModuleOf,
   providedModules,
@@ -309,6 +314,211 @@ describe('the packages gesetz provides to a config', () => {
   });
 });
 
+/** Writes `files` (path relative to `root` → text) under `root`. */
+async function writeTree(root: string, files: Record<string, string>): Promise<void> {
+  for (const [path, text] of Object.entries(files)) {
+    const file = nodePath.join(root, path);
+    await mkdir(nodePath.dirname(file), { recursive: true });
+    await writeFile(file, text, 'utf8');
+  }
+}
+
+/** An adapter package as it is installed: a manifest and a module answering `word`. */
+function adapter(name: string, word: string, exports: unknown = { '.': { import: './index.js' } }) {
+  return {
+    [`node_modules/${name}/package.json`]: JSON.stringify({ name, type: 'module', exports }),
+    [`node_modules/${name}/index.js`]: `import { defineConfig } from '@gesetz/core';\nexport const word = ${JSON.stringify(word)};\nexport const config = () => defineConfig({ rules: [] });\n`,
+  };
+}
+
+describe('the packages a host provides (GESETZ_PACKAGES_FROM)', () => {
+  let host: string;
+  let project: string;
+  const temporary: string[] = [];
+
+  const temp = async (name: string) => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), name));
+    temporary.push(dir);
+    return dir;
+  };
+
+  afterEach(async () => {
+    delete process.env[PACKAGES_FROM_ENV];
+    for (const dir of temporary.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  const load = () =>
+    Effect.runPromise(Effect.either(loadConfig(project, { projectRootOverride: true })));
+
+  /** A host (fabrik) whose package depends on `@gesetz/acme-lint`, installed beside it. */
+  const makeHost = async () => {
+    host = await temp('gesetz-host-');
+    await writeTree(host, {
+      'package.json': JSON.stringify({
+        name: '@acme/host',
+        dependencies: { '@gesetz/acme-lint': '3.0.0', 'left-pad': '1.0.0' },
+      }),
+      ...adapter('@gesetz/acme-lint', 'host'),
+    });
+    process.env[PACKAGES_FROM_ENV] = host;
+  };
+
+  const writeProjectConfig = (imports: string) =>
+    writeTree(project, {
+      'gesetz.config.ts': `${imports}\nexport default defineConfig({ rules: [], changedSince: word });\n`,
+    });
+
+  it('names gesetz and its scope', () => {
+    expect(isGesetzPackage('gesetz')).toBe(true);
+    expect(isGesetzPackage('@gesetz/command')).toBe(true);
+    expect(isGesetzPackage('gesetz-extra')).toBe(false);
+    expect(isGesetzPackage('@acme/gesetz')).toBe(false);
+  });
+
+  it('runs a config of host adapters in a project with no node_modules at all', async () => {
+    await makeHost();
+    project = await temp('gesetz-bare-');
+    await writeProjectConfig(
+      "import { defineConfig } from 'gesetz';\nimport { word } from '@gesetz/acme-lint';",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Right');
+    if (result._tag === 'Right') expect(result.right.changedSince).toBe('host');
+  });
+
+  it("uses the host's adapter over an older one the project installed", async () => {
+    await makeHost();
+    project = await temp('gesetz-own-');
+    await writeTree(project, adapter('@gesetz/acme-lint', 'project'));
+    await writeProjectConfig(
+      "import { defineConfig } from 'gesetz';\nimport { word } from '@gesetz/acme-lint';",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Right');
+    if (result._tag === 'Right') expect(result.right.changedSince).toBe('host');
+  });
+
+  it("resolves a config's other packages from the project, as without a host", async () => {
+    await makeHost();
+    project = await temp('gesetz-helper-');
+    await writeTree(project, {
+      'node_modules/acme-words/package.json': JSON.stringify({
+        name: 'acme-words',
+        type: 'module',
+        exports: './index.js',
+      }),
+      'node_modules/acme-words/index.js': "export const word = 'project';\n",
+    });
+    await writeProjectConfig(
+      "import { defineConfig } from 'gesetz';\nimport { word } from 'acme-words';",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Right');
+    if (result._tag === 'Right') expect(result.right.changedSince).toBe('project');
+  });
+
+  it('says a gesetz package the host lacks is not provided, never to install it', async () => {
+    await makeHost();
+    project = await temp('gesetz-unprovided-');
+    await writeProjectConfig(
+      "import { defineConfig } from 'gesetz';\nimport { word } from '@gesetz/acme-nope';",
+    );
+    const result = await load();
+    expect(result._tag).toBe('Left');
+    if (result._tag === 'Left') {
+      expect(result.left).toBeInstanceOf(ConfigModuleNotProvidedError);
+      expect(result.left.message).toBe(
+        `gesetz.config.ts uses @gesetz/acme-nope, which the gesetz running it (${host}) does not provide`,
+      );
+    }
+  });
+
+  it('fails on a host folder without a manifest', async () => {
+    project = await temp('gesetz-nohost-');
+    await writeProjectConfig("import { defineConfig } from 'gesetz';\nconst word = undefined;");
+    process.env[PACKAGES_FROM_ENV] = nodePath.join(project, 'nowhere');
+    const result = await load();
+    expect(result._tag).toBe('Left');
+    if (result._tag === 'Left') {
+      expect(result.left).toBeInstanceOf(PackagesFromError);
+      expect(result.left.message).toContain('has no package.json');
+    }
+  });
+
+  it('fails on a host manifest it cannot read', async () => {
+    project = await temp('gesetz-badhost-');
+    await writeProjectConfig("import { defineConfig } from 'gesetz';\nconst word = undefined;");
+    await writeTree(project, { 'host/package.json': '{' });
+    process.env[PACKAGES_FROM_ENV] = nodePath.join(project, 'host');
+    const result = await load();
+    expect(result._tag).toBe('Left');
+    if (result._tag === 'Left') {
+      expect(result.left).toBeInstanceOf(PackagesFromError);
+      expect(result.left.message).toContain(`${PACKAGES_FROM_ENV}: SyntaxError`);
+    }
+  });
+
+  it('fails on a host that lists a package it has not installed', async () => {
+    host = await temp('gesetz-host-missing-');
+    await writeTree(host, {
+      'package.json': JSON.stringify({ dependencies: { '@gesetz/acme-gone': '1.0.0' } }),
+    });
+    expect(() => hostModules(host)).toThrow(
+      `${PACKAGES_FROM_ENV} is ${host}, which depends on @gesetz/acme-gone but has it nowhere in its node_modules`,
+    );
+  });
+
+  it("aliases every entry of each host package's exports, found as Node finds it", async () => {
+    const top = await temp('gesetz-host-tree-');
+    host = nodePath.join(top, 'packages', 'host');
+    await writeTree(top, {
+      'packages/host/package.json': JSON.stringify({
+        dependencies: {
+          '@gesetz/a': '1',
+          '@gesetz/b': '1',
+          '@gesetz/c': '1',
+          '@gesetz/d': '1',
+        },
+      }),
+      // Hoisted to a folder above the host, as npm installs it.
+      ...adapter('@gesetz/a', 'a', {
+        '.': { types: './index.d.ts', import: './index.js' },
+        './main': { default: './main.js' },
+        './rules/*': './rules/*.js',
+        './types': { types: './types.d.ts' },
+      }),
+      ...adapter('@gesetz/b', 'b', './b.js'),
+      ...adapter('@gesetz/c', 'c', { import: './c.js' }),
+      ...adapter('@gesetz/d', 'd', null),
+    });
+    expect(hostModules(host)).toEqual({
+      '@gesetz/a': nodePath.join(top, 'node_modules/@gesetz/a/index.js'),
+      '@gesetz/a/main': nodePath.join(top, 'node_modules/@gesetz/a/main.js'),
+      '@gesetz/b': nodePath.join(top, 'node_modules/@gesetz/b/b.js'),
+      '@gesetz/c': nodePath.join(top, 'node_modules/@gesetz/c/c.js'),
+    });
+  });
+
+  it('keeps its own core over a host one', async () => {
+    host = await temp('gesetz-host-core-');
+    await writeTree(host, {
+      'package.json': JSON.stringify({ dependencies: { '@gesetz/core': '1' } }),
+      ...adapter('@gesetz/core', 'core'),
+    });
+    const modules = providedModules(
+      (specifier) => `file:///opt/gesetz/${specifier}/index.js`,
+      host,
+    );
+    expect(modules['@gesetz/core']).toBe('/opt/gesetz/@gesetz/core/index.js');
+  });
+
+  it('reads a host with no dependencies as providing nothing more', async () => {
+    host = await temp('gesetz-host-empty-');
+    await writeTree(host, { 'package.json': '42' });
+    expect(hostModules(host)).toEqual({});
+  });
+});
+
 describe('missingModuleOf', () => {
   const config = '/srv/acme/gesetz.config.ts';
   const notFound = (specifier: string, requireStack?: unknown) =>
@@ -339,6 +549,17 @@ describe('missingModuleOf', () => {
         config,
       ),
     ).toBeUndefined();
+  });
+
+  it('under a host, says a gesetz package is not provided, and still how to add any other', () => {
+    const scoped = missingModuleOf(notFound('@gesetz/acme'), config, '/opt/host');
+    expect(scoped).toBeInstanceOf(ConfigModuleNotProvidedError);
+    expect(scoped?.packageName).toBe('@gesetz/acme');
+    const other = missingModuleOf(notFound('lodash'), config, '/opt/host');
+    expect(other).toBeInstanceOf(ConfigModuleMissingError);
+    expect(missingModuleOf(notFound('@gesetz/acme'), config, '')).toBeInstanceOf(
+      ConfigModuleMissingError,
+    );
   });
 
   it('names the package of a subpath, and the config when the stack does not say', () => {
